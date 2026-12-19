@@ -1,8 +1,14 @@
 import { messageOf, sessions, type Mod } from '../node_modules/@cmodjs/core/mod.js'
-import type { EntryCause, RoleSpec } from './protocol.js'
+import type { Definitions, EntryCause, RoleSpec } from './protocol.js'
 import type { RolesState } from './state.js'
 
 export type RolesMod = Pick<Mod<RolesState>, 'state' | 'log'>
+
+export function nextRole(definitions: Definitions | null, current: string | undefined): string | undefined {
+  const names = definitions?.roles.map(({ name }) => name) ?? []
+  const index = current === undefined ? -1 : names.indexOf(current)
+  return names[(index + 1) % names.length]
+}
 
 export function roleNameOf(state: RolesState, agentId: string | undefined): string | undefined {
   const { roles } = state.session

@@ -1,16 +1,15 @@
 # How it works
 
-Roles is one mod that runs inside every Claude Code session. It has no program: a role is its rules, and each session applies its own role's rules itself.
+Roles is one mod that runs inside every session. It knows nothing of how a client draws it. It has no program: a role is its rules, and each session applies its own role's rules itself.
 
 ```text
-Claude Code
+a session
 └── the Roles mod                 src/, registered by hooks/register.ts
     │  holds the role of the session and of each subagent (src/role-state.ts)
-    │  switches roles: commands, shift+tab, Skills, Agents, transitions, lasts: turn
+    │  switches roles: roles/Roles enter and cycle, Skills, Agents, transitions, lasts: turn
     │  decides each tool call against the current role's rules (cmod's permissions job)
     │  gives Claude the role's rules (cmod's prompt job)
-    │  provides roles/Roles in its own session, for cmod-claude-code's pill and Roles view
-    │  draws its own Role widget and Roles view only while cmod-claude-code is not loaded
+    │  provides roles/Roles in its own session; a client such as cmod-claude-code draws every UI from it
     │  answers rulebook's Check with the rules outside each agent's role
     │
     └─ reads the role files (cmod's fs.find) and each Agent's and Skill's roles.role metadata (agents.list, skills.list), src/reader.ts
@@ -33,10 +32,6 @@ cmod's `prompt` job gives Claude the role's rules at the start of the conversati
 ## roles/Roles for cmod-claude-code
 
 The mod provides `roles/Roles` with cmod's `provide` from its session code, as totalrecall provides `totalrecall/Recall`. A provider in session code answers only callers in the same session, so cmod-claude-code's pill and Roles view in a session read that session's role and nothing else. The mod tells `Change` on `roles/Roles` when the session's role or tab changes, and when a read of the role files changes what it holds. A read that finds the same roles tells nothing.
-
-## The key binding
-
-Roles declares the hotkey `cycle`, `shift+tab` by default, in `defineMod`. cmod binds it in Claude Code's `keybindings.json`, keeps a key you bound yourself, and lets you change it in Settings, under roles, Hotkeys.
 
 ## Reloading
 

@@ -10,13 +10,13 @@ Roles reads plain files and applies a saved change on the next event. Nothing ne
 ## Where the files go
 
 - A personal role: `~/.claude/cmods/roles/<role>.md`. A team's: `<project>/.claude/cmods/roles/<role>.md`.
-- The file name is the role's name and its `/<name>` command: 1 to 64 letters, digits, `_`, or `-`.
+- The file name is the role's name: 1 to 64 letters, digits, `_`, or `-`.
 
 ## A role file
 
 ```markdown
 ---
-description: one line for the Roles view
+description: one line a client shows beside the role
 metadata:
   roles:
     order: 2

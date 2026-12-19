@@ -3,11 +3,11 @@
   "owner": {
     "name": "heyJordanParker"
   },
-  "description": "Define your own roles for Claude Code in Markdown files: what each role refuses and asks about. Switch roles with one key.",
+  "description": "Define your own roles in Markdown files: what each role refuses and asks about, and when a session or subagent enters it.",
   "plugins": [
     {
       "name": "roles",
-      "description": "Define your own roles for Claude Code in Markdown files: what each role refuses and asks about. Switch roles with one key.",
+      "description": "Define your own roles in Markdown files: what each role refuses and asks about, and when a session or subagent enters it.",
       "source": {
         "source": "archive",
         "url": "https://github.com/heyJordanParker/claude-roles/releases/download/v4.0.0/roles-4.0.0.zip",

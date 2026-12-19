@@ -36,9 +36,9 @@ You are reviewing. Read the diff, run the tests, and list every problem you find
 
 | Key | Value | Default |
 | --- | --- | --- |
-| `order` | A number. `/role`, shift+tab, and the Role widget move through the roles from the lowest. Ties sort by name. | after every numbered role |
+| `order` | A number. `cycle()` moves through the roles from the lowest. Ties sort by name. | after every numbered role |
 | `description` | One line of text. | none |
-| `color` | `red`, `blue`, `green`, `yellow`, `purple`, `orange`, `pink`, or `cyan`, the colors an Agent takes. The Role widget and the Roles view draw the role's name in it. | the text color |
+| `color` | `red`, `blue`, `green`, `yellow`, `purple`, `orange`, `pink`, or `cyan`, the colors an Agent takes. A client draws the role's name in it. | the text color |
 | `deny` | A list of rules. A matching call is refused. | none |
 | `ask` | A list of rules. Claude Code asks you before a matching call runs. | none |
 | `lasts` | `turn`: the role ends with the turn it ran in, and the session returns to the role before it. | the role lasts until another is entered |
@@ -86,12 +86,9 @@ When a call matches and succeeds, the session enters `propose`, and Claude reads
 
 ## Entering a role
 
-- `/role` moves to the next role. `/role <name>` enters that role.
-- `/<name>` enters that role. Roles adds the command when it first sees the file. A name that another command or Skill already uses is not added; use `/role <name>`.
-- A press on `role <name>` below the prompt moves to the next role.
+- A client calls `enter(role)` or `cycle()` on `roles/Roles`. In Claude Code, cmod-claude-code does it for `/role`, `/role <name>`, `/<name>`, shift+tab, and a press on the role pill.
 - A Skill with `role: <name>` under `metadata: roles:` in its frontmatter enters the role when it loads, typed as `/<skill>` or called by Claude.
 - An Agent with `role: <name>` under `metadata: roles:` starts there: a session run as that Agent, or a subagent of that type.
-- shift+tab moves to the next role.
 - Another mod calls `mod.dependencies.roles.enter`.
 
-A new session starts in the Agent's role, else in the **Starting role** option, else in the first role. Set the option under roles in `/config`, or for a project in `.claude/cmods/roles/options.json` as `{ "defaultRole": "<name>" }`. A subagent whose Agent names no role works in the session's role.
+A new session starts in the Agent's role, else in the **Starting role** option, else in the first role. Set the `defaultRole` option for yourself, or for a project in `.claude/cmods/roles/options.json` as `{ "defaultRole": "<name>" }`. A subagent whose Agent names no role works in the session's role.

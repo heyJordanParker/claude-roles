@@ -3,11 +3,11 @@
 [![CI](https://github.com/heyJordanParker/claude-roles/actions/workflows/ci.yml/badge.svg)](https://github.com/heyJordanParker/claude-roles/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-Roles for Claude Code that you define in plain files. A role says what Claude may do, what it reads while the role lasts, and how the session moves to the next one. You switch roles with one key, and the Roles view lists every role and its rules.
+Roles you define in plain files. A role says what the agent may do, what it reads while the role lasts, and how the session moves to the next one. Roles draws nothing itself: in Claude Code, [cmod-claude-code](https://github.com/heyJordanParker/cmod-claude-code) draws the role pill, the Roles view, `/role`, and shift+tab from Roles' `roles/Roles` interface, and any other client can draw them from the same interface.
 
 ```text
 ❯ plan the login page
-role  architect                                   ← the Role widget below the prompt; a press moves on
+role  architect                                   ← cmod-claude-code's role pill below the prompt
 ```
 
 - **Roles are Markdown files.** The frontmatter names what the role refuses or asks about. The body is the rules Claude reads when the role starts.
@@ -33,7 +33,7 @@ npm i -g @cmodjs/cli
 cmod install heyJordanParker/claude-roles
 ```
 
-Type `/roles` to open the Roles view.
+With cmod-claude-code installed, type `/roles` to open the Roles view.
 
 ### What Roles asks for
 
@@ -43,7 +43,6 @@ The installer asks you to accept each of these, and `/mods roles` turns each one
 | --- | --- |
 | Add text Claude reads and start turns | A role's rules reach Claude. |
 | Approve Claude's tool calls for you | An `ask` rule asks you before a call. Roles never allows a call by itself. |
-| Bind shift+tab | shift+tab switches roles. It replaces Claude Code's own shift+tab, which switches between normal, auto-accept, and plan. A key you already bound stays yours, and you change the key in Settings, under roles, Hotkeys. |
 
 ## Define a role
 
@@ -88,7 +87,7 @@ You are the developer. Make the approved change, run the tests, and show that it
 | --- | --- |
 | `order` | The role's place in the cycle. Lower comes first. |
 | `description` | One line, shown in the Roles view and in `/<role>`'s help. |
-| `color` | The color of the role's name in the Role widget and the Roles view: `red`, `blue`, `green`, `yellow`, `purple`, `orange`, `pink`, or `cyan`, as an Agent's color. |
+| `color` | The color a client draws the role's name in: `red`, `blue`, `green`, `yellow`, `purple`, `orange`, `pink`, or `cyan`, as an Agent's color. |
 | `deny` | Calls the role refuses. Each rule names one target, and may add a `reason`. |
 | `ask` | Calls Claude Code asks you about first. Same rules as `deny`. |
 | `lasts: turn` | The role ends when the turn ends, and the session returns to the role before it. |
@@ -110,16 +109,14 @@ A Skill enters its role when it loads. An Agent sets the role its session, or it
 
 ## Switch roles
 
-- `/role` moves to the next role, and `/role <name>` enters one.
-- `/<name>` enters that role. Each role file adds its command.
-- shift+tab moves to the next role.
-- A press on `role <name>` below the prompt moves to the next role.
+- A Skill or an Agent that names a role enters it (above), and a role's `after` and `lasts` move on by themselves.
+- A client calls `enter(role)` or `cycle()` on `roles/Roles`. In Claude Code, cmod-claude-code does it for `/role`, `/role <name>`, `/<name>`, shift+tab, and a press on the role pill.
 
 Claude lists the roles with the `list_roles` tool: each role in order, what it refuses, asks about, and enters, and the role the session and each subagent is in.
 
 ## The Roles view
 
-`/roles` opens the Roles view in the Sidebar beside the conversation. It lists each role with what it refuses and how it ends, every problem in your files, and the role new sessions start in. A mod built on Roles can add a first tab of its own.
+cmod-claude-code's Roles view lists each role with what it refuses and how it ends, every problem in your files, and the role new sessions start in, all read from `roles()`. A mod built on Roles can add a first tab of its own with `showTab`.
 
 ## rulebook rules in a role
 
@@ -138,7 +135,7 @@ export default defineRule({
 
 ## Choose the starting role
 
-New sessions start in the first role, or in the role an Agent names. To start somewhere else, set **Starting role** under roles in `/config`. A team sets it for everyone in a project, in `.claude/cmods/roles/options.json`:
+New sessions start in the first role, or in the role an Agent names. To start somewhere else, set the **Starting role** option, `defaultRole`. A team sets it for everyone in a project, in `.claude/cmods/roles/options.json`:
 
 ```json
 { "defaultRole": "architect" }
@@ -158,7 +155,6 @@ await mod.dependencies.roles.showTab({ title: 'Review', markdown: '# Checklist\n
 ## Docs
 
 - [Roles](docs/roles.md): every key of a role file
-- [The Roles view](docs/view.md): Settings and the role tab
 - [The API](docs/api.md): calling Roles from another mod
 - [How it works](docs/architecture.md): one mod, rules per role
 
