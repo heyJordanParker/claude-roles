@@ -3,7 +3,6 @@
   "private": true,
   "type": "module",
   "cmod": {
-    "program": "claude-roles",
     "approve": true,
     "hotkeys": {
       "cycle": {

@@ -23,13 +23,6 @@ export function SettingsTab({ mod, enter, defaultRole }: { readonly mod: Mod<Rol
         <Text>{`New sessions start in ${defaultRole === '' ? 'the first role' : defaultRole}.`}</Text>
         <Text dimColor wrap="wrap">Change it under roles in /config, or for a project in .claude/cmods/roles/options.json.</Text>
       </Box>
-      <Box flexDirection="column">
-        <Text bold>Hook scripts</Text>
-        {definitions.hooks.length === 0 ? <Text dimColor>None. Add a .ts file to hooks/ in one of the folders below.</Text> : null}
-        {definitions.hooks.map((hook) => (
-          <Text wrap="truncate-end">{`${hook.name}  on ${hook.events.join(', ')}${hook.roles.length === 0 ? '' : `  in ${hook.roles.join(', ')}`}`}</Text>
-        ))}
-      </Box>
       {definitions.problems.length === 0 ? (
         <Text dimColor>No problems.</Text>
       ) : (

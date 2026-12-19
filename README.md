@@ -3,7 +3,7 @@
 [![CI](https://github.com/heyJordanParker/claude-roles/actions/workflows/ci.yml/badge.svg)](https://github.com/heyJordanParker/claude-roles/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-Roles for Claude Code that you define in plain files. A role says what Claude may do, what it reads while the role lasts, and how the session moves to the next one. You switch roles with one key, and the Roles view lists every role and hook script.
+Roles for Claude Code that you define in plain files. A role says what Claude may do, what it reads while the role lasts, and how the session moves to the next one. You switch roles with one key, and the Roles view lists every role and its rules.
 
 ```text
 ❯ plan the login page
@@ -11,7 +11,6 @@ role  architect                                   ← the Role widget below the 
 ```
 
 - **Roles are Markdown files.** The frontmatter names what the role refuses or asks about. The body is the rules Claude reads when the role starts.
-- **Hooks are TypeScript files.** A script imports `defineHook` from `claude-roles` and answers Claude Code's events. No plugin, no build, no restart.
 - **Agents and Skills enter roles.** `roles.role: reviewer` in a Skill's `metadata` enters the reviewer role when the Skill loads.
 - **A save applies to the next event.** Roles notices the change on the next prompt or tool call.
 - **rulebook rules belong to roles.** A rule with `metadata: { role: 'architect' }` runs only for an agent in the architect role.
@@ -42,9 +41,8 @@ The installer asks you to accept each of these, and `/mods roles` turns each one
 
 | Permission | Why |
 | --- | --- |
-| Run claude-roles on your computer | The program that runs your hook scripts. cmod downloads it from this repository's release, and runs one copy for every session, which opens no port. |
-| Add text Claude reads and start turns | A role's rules reach Claude, and your hook scripts can add context. |
-| Approve Claude's tool calls for you | An `ask` rule asks you before a call, and a hook script can answer `ask`. Roles never allows a call by itself. |
+| Add text Claude reads and start turns | A role's rules reach Claude. |
+| Approve Claude's tool calls for you | An `ask` rule asks you before a call. Roles never allows a call by itself. |
 | Bind shift+tab | shift+tab switches roles. It replaces Claude Code's own shift+tab, which switches between normal, auto-accept, and plan. A key you already bound stays yours, and you change the key in Settings, under roles, Hotkeys. |
 
 ## Define a role
@@ -98,25 +96,6 @@ You are the developer. Make the approved change, run the tests, and show that it
 
 A rule's target is one of `command`, `read`, `write`, `fetch`, `subagent`, `tool`, or `skill`, with the pattern rules of cmod's permissions. A `deny` rule that names a `tool`, a `subagent`, or a `skill` hides it from Claude as well as refusing it. A pattern that starts with `!` leaves calls out, as `"!docs/plans/**"` does. [docs/roles.md](docs/roles.md) has every rule.
 
-## Write a hook
-
-A hook is a TypeScript file in `~/.claude/cmods/roles/hooks/`, or a project's `.claude/cmods/roles/hooks/`.
-
-```ts
-import { defineHook } from 'claude-roles'
-
-export default defineHook({
-  on: 'PreToolUse',
-  role: 'developer',
-  run: (_input, { commands }) =>
-    commands.some(([program, verb]) => program === 'git' && verb === 'restore')
-      ? { deny: 'Reverting throws away work. Fix forward instead.' }
-      : undefined,
-})
-```
-
-`run` gets Claude Code's hook input and a context with the session, the current role, and the Bash commands of a tool call. It answers one effect: `deny`, `ask`, `context`, `block`, or `enter`. Roles writes `claude-roles.d.ts` and a `tsconfig.json` beside your scripts, so your editor checks them. [docs/hooks.md](docs/hooks.md) lists each event and the effects it takes.
-
 ## Enter a role from an Agent or a Skill
 
 ```yaml
@@ -140,7 +119,7 @@ Claude lists the roles with the `list_roles` tool: each role in order, what it r
 
 ## The Roles view
 
-`/roles` opens the Roles view in the Sidebar beside the conversation. It lists each role with what it refuses and how it ends, the hook scripts, every problem in your files, and the role new sessions start in. A mod built on Roles can add a first tab of its own.
+`/roles` opens the Roles view in the Sidebar beside the conversation. It lists each role with what it refuses and how it ends, every problem in your files, and the role new sessions start in. A mod built on Roles can add a first tab of its own.
 
 ## rulebook rules in a role
 
@@ -179,10 +158,9 @@ await mod.dependencies.roles.showTab({ title: 'Review', markdown: '# Checklist\n
 ## Docs
 
 - [Roles](docs/roles.md): every key of a role file
-- [Hooks](docs/hooks.md): events, inputs, effects, and the SDK
 - [The Roles view](docs/view.md): Settings and the role tab
 - [The API](docs/api.md): calling Roles from another mod
-- [How it works](docs/architecture.md): the mod and the program
+- [How it works](docs/architecture.md): one mod, rules per role
 
 ## License
 

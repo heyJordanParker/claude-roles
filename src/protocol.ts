@@ -35,13 +35,6 @@ export type RoleSpec = {
   readonly source: string
 }
 
-export type HookScript = {
-  readonly name: string
-  readonly source: string
-  readonly events: readonly string[]
-  readonly roles: readonly string[]
-}
-
 export type Problem = {
   readonly source: string
   readonly message: string
@@ -49,15 +42,10 @@ export type Problem = {
 
 export const roleName = /^[A-Za-z0-9_-]{1,64}$/
 
-export type HookScripts = {
-  readonly version: number
-  readonly hooks: readonly HookScript[]
+export type Definitions = {
+  readonly roles: readonly RoleSpec[]
   readonly problems: readonly Problem[]
   readonly folders: readonly string[]
-}
-
-export type Definitions = HookScripts & {
-  readonly roles: readonly RoleSpec[]
   readonly agentRoles: Readonly<Record<string, string>>
   readonly skillRoles: Readonly<Record<string, string>>
 }
@@ -74,7 +62,6 @@ export type EntryCause =
   | { readonly kind: 'agent'; readonly name: string }
   | { readonly kind: 'transition'; readonly name: string }
   | { readonly kind: 'turn-end' }
-  | { readonly kind: 'hook'; readonly name: string }
   | { readonly kind: 'mod'; readonly name: string }
 
 export type RoleEntry = {
@@ -82,54 +69,6 @@ export type RoleEntry = {
   readonly agentId: string | undefined
   readonly cause: EntryCause
   readonly at: number
-}
-
-export type Effect =
-  | { readonly deny: string }
-  | { readonly ask: string }
-  | { readonly context: string }
-  | { readonly block: string }
-  | { readonly enter: string; readonly hook: string }
-
-export type HookRequest = {
-  readonly projectRoot: string
-  readonly roles: readonly string[]
-  readonly event: string
-  readonly input: Readonly<Record<string, unknown>>
-  readonly context: {
-    readonly session: { readonly id: string; readonly projectRoot: string; readonly cwd: string }
-    readonly role: string | undefined
-    readonly agentId: string | undefined
-    readonly commands: readonly (readonly string[])[]
-  }
-}
-
-export type RolesChange = {
-  readonly session?: string
-  readonly projectRoot?: string
-}
-
-export type HookAnswer = {
-  readonly effects: readonly Effect[]
-  readonly version: number
-}
-
-declare module 'claude-code' {
-  interface CmodInterfaces {
-    'roles/Program': {
-      methods: {
-        hooks(projectRoot: string): HookScripts
-        hook(request: HookRequest): HookAnswer
-        changed(change: RolesChange): void
-      }
-      events: {
-        Roles: { readonly projectRoot: string }
-        Current: { readonly session: string }
-        Enter: { readonly session: string; readonly role: string }
-        Cycle: { readonly session: string }
-      }
-    }
-  }
 }
 
 export function rulesOf(role: RoleSpec): string {

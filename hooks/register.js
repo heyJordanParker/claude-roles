@@ -310,19 +310,9 @@ var installFix = "Install it in Plugins.";
 var secretFix = "Set it in /config, where Claude Code keeps it in your keychain.";
 var pendingStepsMethod = "cmod:pendingSteps";
 var finishStepsMethod = "cmod:finishSteps";
-function instanceFolder(store, mod) {
-  return `${store}/instances/${checkedName(mod)}`;
-}
-function instancePath(store, mod, executable, session) {
-  return `${instanceFolder(store, mod)}/${executable}${session === undefined ? "" : `@${checkedName(session)}`}.json`;
-}
 function developmentPath(store, session) {
   return `${store}/development/${checkedName(session)}.json`;
 }
-function developmentProgramPath(store, session, program) {
-  return `${store}/development/${checkedName(session)}/programs/${checkedName(program)}`;
-}
-var processTypes = ["Interactive", "Background"];
 var interfaceName = /^[a-z0-9][\w.-]*\/[A-Z]\w*$/;
 function serviceFolder(store, mod) {
   return `${store}/services/${checkedName(mod)}`;
@@ -3217,7 +3207,6 @@ function createRouter() {
 // node_modules/@cmodjs/core/runtime/interfaces.js
 var sessionsInterface = "cmod/Sessions";
 var styleInterface = "cmod/Style";
-var programsInterface = "cmod/Programs";
 var filesInterface = "cmod/Files";
 var boardInterface = "cmod/Board";
 var interfaceMethods = { providers: "cmod:providers", provider: "cmod:provider", provided: "cmod:provided", listen: "cmod:listenProvided", unlisten: "cmod:unlistenProvided", tell: "cmod:tellProvided", ask: "cmod:askProvided", heard: "cmod:heard" };
@@ -3652,12 +3641,6 @@ function isStoppedFromOutside(error) {
 }
 function spawnCmod(claude, args, session, env = {}) {
   return claude.process.spawn({ argv: ["cmod", ...args], env: { ...env, CLAUDE_CODE_SESSION_ID: session } });
-}
-async function isHeld(claude, lock, staleMs) {
-  const now = await claude.clock.now();
-  const holders = await claude.fs.list(lock).catch(ifMissing([]));
-  const touched = await Promise.all(holders.map(async ({ name }) => (await claude.fs.stat(`${lock}/${name}`).catch(ifMissing(undefined)))?.mtimeMs ?? 0));
-  return touched.some((at) => now - at < staleMs);
 }
 async function cmodStore(claude) {
   return storeFolder({ HOME: await claude.env.home(), XDG_DATA_HOME: await claude.env.dataHome() });
@@ -8632,6 +8615,7 @@ var fs = {
 var mods = {
   isLoaded: (name) => bound().mods.isLoaded(name)
 };
+var provide = (name, methods) => bound().provide(name, methods);
 var providers = (name) => bound().providers(name);
 function defineMod(definition) {
   if (definition.name.trim() === "")
@@ -8645,508 +8629,7 @@ function defineMod(definition) {
   return definition;
 }
 
-// node_modules/@cmodjs/core/path.js
-import { basename as basename5, dirname as dirname3, extname, isAbsolute, join, normalize, relative, resolve as resolve8 } from "./cmod-vendor.js";
-// ../../../../../private/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/cmod-publish-roles-X0uSPT/release/src/answers.ts
-function answersOf(effects) {
-  const texts = (keys, separator) => {
-    const found = effects.flatMap((effect) => Object.entries(effect).flatMap(([key, text]) => keys.includes(key) ? [String(text)] : []));
-    return found.length === 0 ? undefined : found.join(separator);
-  };
-  return { refuse: texts(["deny", "block"], `
-`), ask: texts(["ask"], `
-`), note: texts(["context"], `
-
-`) };
-}
-
-// node_modules/@cmodjs/core/jobs/program.js
-import { basename as basename6 } from "./cmod-vendor.js";
-var backoffSeconds = [1, 2, 4, 8, 16];
-var leaseCheckMs = 60000;
-var staleMs = 15000;
-var retryWithinMs = 1000;
-var provideWithinMs = 60000;
-function program(options) {
-  const { command, environment, singleInstance = false, isService = false, isWebApp = false, processType, socket } = options;
-  return ({ mod, announce, reserveName }) => {
-    const { claude, report, spawnCmod, isInstalledCopy, interfaces } = engineOf(mod);
-    const [executable] = command;
-    if (executable === undefined)
-      throw new Error(`${mod.name}: the program has no command. Name the program on PATH and its arguments, such as ['preview-server', '--port', '0'].`);
-    if (isService)
-      for (const type of ["program", "service"])
-        reserveName(type, basename6(executable), `${mod.name}: the service ${executable} is already added. Give each isService program its own executable.`);
-    else if (singleInstance)
-      reserveName("program", basename6(executable), `${mod.name}: the single instance of ${executable} is already added. Give each singleInstance program its own executable.`);
-    const isElected = singleInstance || isService;
-    if (isWebApp && !isElected)
-      throw new Error(`${mod.name}: the web app ${executable} runs a copy per session, and your tailnet reaches one copy per computer. Add singleInstance: true or isService: true.`);
-    if (processType !== undefined && !processTypes.includes(processType))
-      throw new Error(`${mod.name}: ${executable}'s processType is ${String(processType)}. Give ${processTypes.join(" or ")}.`);
-    if (processType !== undefined && !isService)
-      throw new Error(`${mod.name}: ${executable}'s processType names the launchd class of a service. Add isService: true.`);
-    if (socket !== undefined && !isService)
-      throw new Error(`${mod.name}: ${executable}'s socket is held by a service manager. Add isService: true.`);
-    const holderFlags = isWebApp ? ["--web-app"] : [];
-    const serviceClass = [...processType === undefined ? [] : ["--process-type", processType], ...socket === undefined ? [] : ["--socket", socket]];
-    const request = { argv: command, env: { CMOD_DATA: mod.dataFolder, CMOD_CACHE: mod.cacheFolder, ...environment } };
-    let state = "stopped";
-    let address;
-    let failure;
-    let exits = 0;
-    const waiting = [];
-    const failing = new Set;
-    let isFollowing = false;
-    let isWatching = false;
-    let instance;
-    let leaseCheck;
-    let development;
-    const isSharedProcess = isService && mod.name === cmodPluginName;
-    const developmentSession = () => development ??= (async () => {
-      if (isSharedProcess)
-        return;
-      const session = await claude.session.id();
-      const listed = await claude.fs.read(developmentPath(await cmodStore(claude), session)).catch(ifMissing(undefined));
-      if (listed === undefined)
-        return;
-      const { pluginDirs } = JSON.parse(listed);
-      const root = (await claude.fs.stat(claude.plugin.root, { resolve: true })).realPath;
-      return Array.isArray(pluginDirs) && pluginDirs.includes(root) ? session : undefined;
-    })();
-    const developmentBuild = async (session) => {
-      if (session === undefined)
-        return;
-      const build = developmentProgramPath(await cmodStore(claude), session, basename6(executable));
-      return (await claude.fs.stat(build).catch(ifMissing(undefined)))?.kind === "file" ? build : undefined;
-    };
-    const spawn = async (isOwnService, session) => {
-      if (isOwnService)
-        return spawnCmod(["program", mod.name, ...holderFlags, "--service", ...serviceClass, ...Object.keys(environment ?? {}).flatMap((name) => ["--env", name]), "--", ...command], environment);
-      const developing = session === undefined ? [] : ["--development", session];
-      if (isElected)
-        return spawnCmod(["program", mod.name, ...holderFlags, ...developing, "--no-wait", "--", ...command], environment);
-      const build = await developmentBuild(session);
-      return claude.process.spawn(build === undefined ? request : { ...request, argv: [build, ...command.slice(1)] });
-    };
-    const instanceFile = () => instance ??= Promise.all([cmodStore(claude), isElected ? developmentSession() : undefined]).then(([store, session]) => instancePath(store, mod.name, basename6(executable), session));
-    const following = (run) => void run.catch((error) => report({ id: `program:${executable}:follow`, message: `Could not follow the ${executable} program`, error }));
-    const stop = (reason) => {
-      address = undefined;
-      state = "fatal";
-      failure = new Error(`${mod.name}: the ${executable} program stopped: ${reason}`);
-      const retry = () => {
-        exits = 0;
-        failure = undefined;
-        start();
-      };
-      report({ id: `program:${executable}`, message: `The ${executable} program stopped`, description: reason, retry });
-      for (const waiter of waiting.splice(0))
-        waiter.reject(failure);
-      for (const fail of failing)
-        fail(failure);
-      failing.clear();
-    };
-    const ownProvider = async (name) => {
-      const session = await developmentSession();
-      const found = await claude.cmod.call({ to: cmodPluginName, method: interfaceMethods.provider, input: { interface: name, mod: mod.name, program: basename6(executable), ...session === undefined ? {} : { session } } });
-      if (found === null)
-        return;
-      return (await interfaces.providers(name)).find((each) => each["mod"] === found.mod && each["program"] === found.program && each["session"] === found.session && each["device"]?.id === found.device?.id);
-    };
-    const providedHere = async (name) => {
-      const deadline = await claude.clock.now() + provideWithinMs;
-      while (state !== "fatal") {
-        const asked = await claude.clock.now();
-        const own = await ownProvider(name).catch((error) => {
-          if (isUnanswered(error))
-            return;
-          throw error;
-        });
-        if (own !== undefined)
-          return own;
-        const waited = await claude.clock.now() - asked;
-        if (waited < providerHoldMs)
-          await new Promise((resolve) => claude.clock.after(providerHoldMs - waited, resolve));
-        if (await claude.clock.now() >= deadline)
-          throw new Error(`${mod.name}: the ${executable} program did not provide ${name} within ${provideWithinMs / 1000} s, and it is ${state}.`);
-      }
-      throw failure;
-    };
-    const recordedInstance = async (file) => {
-      const recorded = await claude.fs.read(file).catch(ifMissing(undefined));
-      if (recorded === undefined)
-        return;
-      const instance = JSON.parse(recorded);
-      const next = typeof instance.address === "string" ? addressOf(instance.address.trim()) : undefined;
-      if (next === undefined)
-        return {};
-      return { address: typeof instance.tailnetUrl === "string" ? { ...next, tailnetUrl: instance.tailnetUrl } : next };
-    };
-    const show = (next) => {
-      address = next;
-      state = "running";
-      exits = 0;
-      for (const waiter of waiting.splice(0))
-        waiter.resolve(next);
-    };
-    const noAddress = () => new Error(`${mod.name}: the ${executable} program printed no address, because it only provides interfaces. Reach them through provider(name).`);
-    const started = () => {
-      if (state !== "starting")
-        return;
-      state = "running";
-      exits = 0;
-      for (const waiter of waiting.splice(0))
-        waiter.reject(noAddress());
-    };
-    const checkLease = (file) => leaseCheck ??= (async () => {
-      if (!isFollowing || await isHeld(claude, `${file}.lock`, staleMs))
-        return;
-      isFollowing = false;
-      start();
-    })().finally(() => {
-      leaseCheck = undefined;
-    });
-    const track = async (file) => {
-      if (!isFollowing)
-        return;
-      const instance = await recordedInstance(file);
-      if (instance?.address !== undefined)
-        return show(instance.address);
-      if (instance !== undefined)
-        return started();
-      address = undefined;
-      state = "starting";
-      claude.clock.after(Math.random() * retryWithinMs, () => following(checkLease(file)));
-    };
-    let trackedMs;
-    const trackChanged = async (file) => {
-      const changedMs = (await claude.fs.stat(file).catch(ifMissing(undefined)))?.mtimeMs;
-      if (changedMs === undefined || changedMs === trackedMs)
-        return;
-      trackedMs = changedMs;
-      await track(file);
-    };
-    const follow = async (file) => {
-      isFollowing = true;
-      if (!isWatching) {
-        isWatching = true;
-        const programs = interfaces.serveProvider(programsInterface);
-        programs.onChange({ mod: mod.name, program: basename6(executable) }, () => following(track(file)));
-        claude.clock.every(leaseCheckMs, () => following(checkLease(file).then(() => isFollowing && state === "starting" ? trackChanged(file) : undefined)));
-      }
-      await track(file);
-    };
-    const start = async () => {
-      isFollowing = false;
-      address = undefined;
-      state = "starting";
-      let pending = "";
-      let lastError = "";
-      let isShown = false;
-      try {
-        const session = await developmentSession();
-        const isOwnService = isService && session === undefined && await isInstalledCopy();
-        if (isElected && !isOwnService) {
-          const file = await instanceFile();
-          if (await isHeld(claude, `${file}.lock`, staleMs))
-            return await follow(file);
-        }
-        for await (const piece of await spawn(isOwnService, session)) {
-          if (piece.stream === "stderr") {
-            lastError = piece.text.trim().split(`
-`).at(-1) ?? lastError;
-            continue;
-          }
-          if (isShown)
-            continue;
-          const lines = `${pending}${piece.text}`.split(`
-`);
-          pending = lines.pop() ?? "";
-          for (const line of lines.slice(0, 1)) {
-            if (isElected && line.trim() === "held")
-              return await follow(await instanceFile());
-            isShown = true;
-            const next = addressOf(line.trim());
-            if (isElected && line.trim() === "provided")
-              started();
-            else if (next === undefined) {
-              stop(`its first line is "${line.trim()}". Write 127.0.0.1:<port> or unix:<socket path> as the first line on standard output.`);
-              return;
-            } else
-              show(isWebApp ? (await recordedInstance(await instanceFile()))?.address ?? next : next);
-          }
-        }
-      } catch (error) {
-        lastError = messageOf(error);
-      }
-      address = undefined;
-      exits += 1;
-      const wait = backoffSeconds[exits - 1];
-      if (wait === undefined) {
-        stop(`it did not start again after ${backoffSeconds.length} tries: ${lastError === "" ? "no standard error" : lastError}.`);
-        return;
-      }
-      state = "backoff";
-      claude.clock.after(wait * 1000, () => void start());
-    };
-    const answer = () => {
-      if (state === "running")
-        return address === undefined ? Promise.reject(noAddress()) : Promise.resolve(address);
-      if (state === "fatal")
-        return Promise.reject(failure);
-      if (state === "stopped")
-        start();
-      return new Promise((resolve, reject) => waiting.push({ resolve, reject }));
-    };
-    announce(`the ${executable} program`);
-    claude.session.surfaces().then((surfaces) => {
-      if (surfaces.length > 0 && state === "stopped")
-        start();
-    });
-    return {
-      get state() {
-        return state;
-      },
-      ready() {
-        return state === "running" && isFollowing ? instanceFile().then(track).then(answer) : answer();
-      },
-      provider(name) {
-        if (!isElected)
-          return Promise.reject(new Error(`${mod.name}: provider(${name}) needs the ${executable} program to run as singleInstance or isService, because only one copy of a program can provide an interface.`));
-        if (state === "fatal")
-          return Promise.reject(failure);
-        if (state === "stopped")
-          start();
-        return new Promise((resolve, reject) => {
-          failing.add(reject);
-          providedHere(name).then((own) => resolve(own), reject).finally(() => failing.delete(reject));
-        });
-      }
-    };
-  };
-}
-function addressOf(line) {
-  const tcp = /^127\.0\.0\.1:(\d{1,5})$/.exec(line);
-  if (tcp !== null)
-    return { url: `http://127.0.0.1:${tcp[1]}` };
-  const unix = /^unix:(\/.+)$/.exec(line);
-  if (unix?.[1] !== undefined)
-    return { url: "http://localhost", socketPath: unix[1] };
-  return;
-}
-
-// ../../../../../private/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/cmod-publish-roles-X0uSPT/release/src/protocol.ts
-var roleColors = ["red", "blue", "green", "yellow", "purple", "orange", "pink", "cyan"];
-var roleName = /^[A-Za-z0-9_-]{1,64}$/;
-function rulesOf(role) {
-  return [`Role: ${role.name}${role.description === "" ? "" : ` (${role.description})`}`, role.rules].filter((part) => part !== "").join(`
-
-`);
-}
-
-// ../../../../../private/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/cmod-publish-roles-X0uSPT/release/src/definitions.ts
-var targetKeys2 = ["command", "read", "write", "fetch", "subagent", "tool", "skill"];
-var roleKeys = new Set(["order", "color", "deny", "ask", "lasts", "after"]);
-function definitionsOf(scripts, files, agents, skills) {
-  const problems = [];
-  const found = new Map;
-  for (const file of files) {
-    try {
-      if (file.error !== undefined)
-        throw new Error(file.error);
-      const role = readRoleFile(file);
-      found.set(role.name, role);
-    } catch (error) {
-      problems.push({ source: file.path, message: error instanceof Error ? error.message : String(error) });
-    }
-  }
-  const roles = [...found.values()].sort((first, second) => first.order - second.order || first.name.localeCompare(second.name));
-  const names = roles.map(({ name }) => name).join(", ") || "the roles you define";
-  for (const role of roles) {
-    for (const transition of role.after)
-      if (!found.has(transition.enter))
-        problems.push({ source: role.source, message: `after enters "${transition.enter}", which no role file defines.` });
-  }
-  for (const hook of scripts.hooks) {
-    for (const name of hook.roles)
-      if (!found.has(name))
-        problems.push({ source: hook.source, message: `role names "${name}", which no role file defines.` });
-  }
-  const rolesOf = (listed) => Object.fromEntries(listed.flatMap((item) => {
-    const role = item.metadata["role"];
-    if (role === undefined)
-      return [];
-    if (typeof role !== "string" || !found.has(role)) {
-      problems.push({ source: item.path ?? item.name, message: `metadata roles.role: ${JSON.stringify(role)} names no role file. Use one of ${names}.` });
-      return [];
-    }
-    return [[item.name, role]];
-  }));
-  return {
-    ...scripts,
-    roles,
-    agentRoles: rolesOf(agents),
-    skillRoles: rolesOf(skills),
-    problems: [...problems, ...scripts.problems]
-  };
-}
-function readRoleFile(file) {
-  const name = basename5(file.path, ".md");
-  if (!roleName.test(name))
-    throw new Error(`"${name}" is not a role name. Name the file with 1 to 64 letters, digits, "_", or "-", such as review.md.`);
-  const data = file.metadata;
-  for (const key of Object.keys(data))
-    if (!roleKeys.has(key))
-      throw new Error(`metadata roles.${key} is not a role key. Use ${[...roleKeys].join(", ")}.`);
-  const order = data["order"];
-  if (order !== undefined && typeof order !== "number")
-    throw new Error("order is not a number. Write a number, such as order: 1.");
-  const color = data["color"];
-  if (color !== undefined && !roleColors.includes(color))
-    throw new Error(`color is "${String(color)}". Use one of ${roleColors.join(", ")}, as an Agent's color.`);
-  const lasts = data["lasts"];
-  if (lasts !== undefined && lasts !== "turn")
-    throw new Error(`lasts is "${String(lasts)}". The one value is turn, or leave it out.`);
-  return {
-    name,
-    order: order ?? Number.MAX_SAFE_INTEGER,
-    description: file.description ?? "",
-    ...color === undefined ? {} : { color },
-    rules: (file.body ?? "").trim(),
-    deny: listOf(data["deny"], "deny").map((rule, index) => gateOf(rule, `deny[${index}]`)),
-    ask: listOf(data["ask"], "ask").map((rule, index) => gateOf(rule, `ask[${index}]`)),
-    ...lasts === undefined ? {} : { lasts },
-    after: listOf(data["after"], "after").map((rule, index) => transitionOf(rule, `after[${index}]`)),
-    source: file.path
-  };
-}
-function listOf(value, key) {
-  if (value === undefined)
-    return [];
-  if (!Array.isArray(value))
-    throw new Error(`${key} is not a list. Write each rule as an item that starts with "- ".`);
-  return value.map((item, index) => {
-    if (typeof item !== "object" || item === null || Array.isArray(item))
-      throw new Error(`${key}[${index}] is not a rule. Write a key such as write: "src/**".`);
-    return item;
-  });
-}
-function targetOf2(rule, where) {
-  const keys = targetKeys2.filter((key) => rule[key] !== undefined);
-  const [key] = keys;
-  if (key === undefined || keys.length > 1)
-    throw new Error(`${where} names ${keys.length === 0 ? "no target" : keys.join(" and ")}. Name exactly one of ${targetKeys2.join(", ")}.`);
-  if (key === "skill" && !where.startsWith("deny"))
-    throw new Error(`${where} names a skill. Only a deny rule names a Skill.`);
-  return { key, [key]: patternsOf(rule[key], `${where}.${key}`) };
-}
-function patternsOf(value, where) {
-  const patterns = typeof value === "string" ? [value] : value;
-  if (!Array.isArray(patterns) || patterns.length === 0 || !patterns.every((item) => typeof item === "string" && item !== "" && item !== "!")) {
-    throw new Error(`${where} is not a pattern. Write one pattern, or a list of them.`);
-  }
-  if (patterns.every((item) => item.startsWith("!")))
-    throw new Error(`${where} only leaves calls out. Add a pattern without "!" for them to leave out of, such as ["**", "!docs/**"].`);
-  return value;
-}
-function gateOf(rule, where) {
-  const { key, ...target } = targetOf2(rule, where);
-  for (const field of Object.keys(rule)) {
-    if (field !== key && field !== "reason")
-      throw new Error(`${where} has "${field}". A rule holds one target, and may add reason.`);
-  }
-  const reason = rule["reason"];
-  if (reason !== undefined && typeof reason !== "string")
-    throw new Error(`${where}.reason is not text.`);
-  return { ...target, ...reason === undefined ? {} : { reason } };
-}
-function transitionOf(rule, where) {
-  const { key, ...target } = targetOf2(rule, where);
-  for (const field of Object.keys(rule)) {
-    if (field !== key && field !== "enter")
-      throw new Error(`${where} has "${field}". A transition holds one target and enter.`);
-  }
-  const enter = rule["enter"];
-  if (typeof enter !== "string" || !roleName.test(enter))
-    throw new Error(`${where}.enter is not a role name.`);
-  return { ...target, enter };
-}
-
-// ../../../../../private/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/cmod-publish-roles-X0uSPT/release/src/connection.ts
-var refusal2 = (failure) => failure === undefined ? {} : { refuse: failure };
-function connect(mod) {
-  const claudeRoles = mod.use(program({ command: ["claude-roles", "serve"], singleInstance: true }));
-  const provider = () => claudeRoles.provider("roles/Program");
-  const folders = () => ["~/.claude/cmods/roles", `${sessions.current.project}/.claude/cmods/roles`];
-  let read;
-  const save = (definitions) => {
-    if (JSON.stringify(definitions) !== JSON.stringify(mod.state.project.definitions))
-      mod.state.project.definitions = definitions;
-  };
-  const connection = {
-    async hook(event, input, context) {
-      const roles = (mod.state.project.definitions?.roles ?? []).map(({ name }) => name);
-      const answer = await (await provider()).hook({ projectRoot: sessions.current.project, roles, event, input, context });
-      if (answer.version !== mod.state.project.definitions?.version)
-        await connection.readScripts();
-      return answer.effects;
-    },
-    async readRoles() {
-      const [files, agentTypes, skillFiles] = await Promise.all([fs.find(folders().map((folder) => `${folder}/*.md`)), agents.list(), skills.list()]);
-      read = { files, agentTypes, skillFiles };
-      save(definitionsOf(scriptsOf(mod.state.project.definitions), files, agentTypes, skillFiles));
-    },
-    async readScripts() {
-      if (read === undefined)
-        await connection.readRoles();
-      const scripts = await (await provider()).hooks(sessions.current.project);
-      const { files, agentTypes, skillFiles } = read ?? { files: [], agentTypes: [], skillFiles: [] };
-      save(definitionsOf(scripts, files, agentTypes, skillFiles));
-    },
-    onChange(listener) {
-      let watch = fs.onChange({ path: folders() }, listener);
-      sessions.current.onCwdChange(() => {
-        watch.remove();
-        watch = fs.onChange({ path: folders() }, listener);
-        return listener();
-      });
-      agents.onChange(listener);
-      skills.onChange(listener);
-    },
-    answer(answers) {
-      let listeners = [];
-      const listen = async () => {
-        const program = await provider();
-        for (const listener of listeners)
-          listener.remove();
-        const session = { session: sessions.current.id };
-        listeners = [
-          program.beforeRoles({ projectRoot: sessions.current.project }, () => answers.roles()),
-          program.beforeCurrent(session, () => answers.current()),
-          program.beforeEnter(session, ({ role }) => refusal2(answers.enter(role))),
-          program.beforeCycle(session, () => refusal2(answers.cycle()))
-        ];
-        await program.changed({ session: sessions.current.id, projectRoot: sessions.current.project });
-      };
-      const logFailure = (step) => (error) => mod.log(`Roles could not ${step}: ${messageOf(error)}`, { level: "warning" });
-      listen().catch(logFailure("answer roles/Roles"));
-      providers("cmod/Providers").then(([watch]) => watch?.onChange({ interface: "roles/Program" }, () => listen().catch(logFailure("answer roles/Roles")))).catch(logFailure("hear when the claude-roles program restarts"));
-    },
-    changed(change) {
-      provider().then((program) => program.changed(change)).catch((error) => mod.log(`Roles could not tell roles/Roles what changed: ${messageOf(error)}`, { level: "warning" }));
-    }
-  };
-  return connection;
-}
-function scriptsOf(definitions) {
-  if (definitions === null)
-    return { version: 0, hooks: [], problems: [], folders: [] };
-  const { version, hooks, folders } = definitions;
-  return { version, hooks, problems: [], folders };
-}
-
-// ../../../../../private/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/cmod-publish-roles-X0uSPT/release/src/role-state.ts
+// ../../../../../private/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/cmod-publish-roles-tQ6qah/release/src/role-state.ts
 function roleNameOf(state, agentId) {
   const { roles } = state.session;
   return (agentId === undefined ? undefined : roles.agents[agentId]) ?? roles.main;
@@ -9196,7 +8679,7 @@ function rulesToTell(state, agentId, always) {
   return role;
 }
 
-// ../../../../../private/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/cmod-publish-roles-X0uSPT/release/src/jobs/role-commands.ts
+// ../../../../../private/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/cmod-publish-roles-tQ6qah/release/src/jobs/role-commands.ts
 var ownCommands = new Set(["role", "roles"]);
 function nextRole(definitions, current) {
   const names = definitions?.roles.map(({ name }) => name) ?? [];
@@ -9238,8 +8721,8 @@ function roleCommands() {
   };
 }
 
-// ../../../../../private/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/cmod-publish-roles-X0uSPT/release/src/jobs/role-gates.ts
-var targetKeys3 = ["command", "read", "write", "fetch", "subagent", "tool", "skill"];
+// ../../../../../private/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/cmod-publish-roles-tQ6qah/release/src/jobs/role-gates.ts
+var targetKeys2 = ["command", "read", "write", "fetch", "subagent", "tool", "skill"];
 var offerKeys = { tool: "tool", skill: "skill", agentType: "subagent" };
 function roleRules(state) {
   const roles = state.project.definitions?.roles ?? [];
@@ -9273,7 +8756,7 @@ function roleOffers() {
 function offerRefusal(state, offer) {
   const role = roleOf(state, offer.task);
   const key = offerKeys[offer.kind];
-  const gate = role?.deny.find((denied) => denied[key] !== undefined && matchesName(listOf2(denied[key]), offer.name));
+  const gate = role?.deny.find((denied) => denied[key] !== undefined && matchesName(listOf(denied[key]), offer.name));
   if (role === undefined || gate === undefined)
     return;
   const { reason, ...target } = gate;
@@ -9317,8 +8800,8 @@ function factsOf(role) {
   ];
 }
 function describe2(target) {
-  const key = targetKeys3.find((name) => target[name] !== undefined) ?? "tool";
-  const patterns = listOf2(target[key] ?? []);
+  const key = targetKeys2.find((name) => target[name] !== undefined) ?? "tool";
+  const patterns = listOf(target[key] ?? []);
   const kept = patterns.filter((pattern) => !pattern.startsWith("!"));
   const left = patterns.filter((pattern) => pattern.startsWith("!")).map((pattern) => pattern.slice(1));
   const named = `${kept.join(", ")}${left.length === 0 ? "" : ` except ${left.join(", ")}`}`;
@@ -9336,11 +8819,11 @@ function describe2(target) {
     return kept.includes("*") && left.length === 0 ? "every Skill" : `the ${named} Skill`;
   return `the ${named} tool`;
 }
-function listOf2(patterns) {
+function listOf(patterns) {
   return typeof patterns === "string" ? [patterns] : patterns;
 }
 
-// ../../../../../private/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/cmod-publish-roles-X0uSPT/release/src/jobs/rule-roles.ts
+// ../../../../../private/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/cmod-publish-roles-tQ6qah/release/src/jobs/rule-roles.ts
 function offRules(state, check) {
   const role = roleNameOf(state, check.task);
   const off = check.rules.filter(({ metadata }) => typeof metadata["role"] === "string" && metadata["role"] !== role).map(({ id }) => [id, "off"]);
@@ -9366,7 +8849,163 @@ function ruleRoles() {
   };
 }
 
-// ../../../../../private/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/cmod-publish-roles-X0uSPT/release/src/state.ts
+// ../../../../../private/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/cmod-publish-roles-tQ6qah/release/src/protocol.ts
+var roleColors = ["red", "blue", "green", "yellow", "purple", "orange", "pink", "cyan"];
+var roleName = /^[A-Za-z0-9_-]{1,64}$/;
+function rulesOf(role) {
+  return [`Role: ${role.name}${role.description === "" ? "" : ` (${role.description})`}`, role.rules].filter((part) => part !== "").join(`
+
+`);
+}
+
+// node_modules/@cmodjs/core/path.js
+import { basename as basename5, dirname as dirname3, extname, isAbsolute, join, normalize, relative, resolve as resolve8 } from "./cmod-vendor.js";
+
+// ../../../../../private/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/cmod-publish-roles-tQ6qah/release/src/definitions.ts
+var targetKeys3 = ["command", "read", "write", "fetch", "subagent", "tool", "skill"];
+var roleKeys = new Set(["order", "color", "deny", "ask", "lasts", "after"]);
+function definitionsOf(folders, files, agents, skills) {
+  const problems = [];
+  const found = new Map;
+  for (const file of files) {
+    try {
+      if (file.error !== undefined)
+        throw new Error(file.error);
+      const role = readRoleFile(file);
+      found.set(role.name, role);
+    } catch (error) {
+      problems.push({ source: file.path, message: error instanceof Error ? error.message : String(error) });
+    }
+  }
+  const roles = [...found.values()].sort((first, second) => first.order - second.order || first.name.localeCompare(second.name));
+  const names = roles.map(({ name }) => name).join(", ") || "the roles you define";
+  for (const role of roles) {
+    for (const transition of role.after)
+      if (!found.has(transition.enter))
+        problems.push({ source: role.source, message: `after enters "${transition.enter}", which no role file defines.` });
+  }
+  const rolesOf = (listed) => Object.fromEntries(listed.flatMap((item) => {
+    const role = item.metadata["role"];
+    if (role === undefined)
+      return [];
+    if (typeof role !== "string" || !found.has(role)) {
+      problems.push({ source: item.path ?? item.name, message: `metadata roles.role: ${JSON.stringify(role)} names no role file. Use one of ${names}.` });
+      return [];
+    }
+    return [[item.name, role]];
+  }));
+  const agentRoles = rolesOf(agents);
+  const skillRoles = rolesOf(skills);
+  return { roles, agentRoles, skillRoles, problems, folders: [...folders] };
+}
+function readRoleFile(file) {
+  const name = basename5(file.path, ".md");
+  if (!roleName.test(name))
+    throw new Error(`"${name}" is not a role name. Name the file with 1 to 64 letters, digits, "_", or "-", such as review.md.`);
+  const data = file.metadata;
+  for (const key of Object.keys(data))
+    if (!roleKeys.has(key))
+      throw new Error(`metadata roles.${key} is not a role key. Use ${[...roleKeys].join(", ")}.`);
+  const order = data["order"];
+  if (order !== undefined && typeof order !== "number")
+    throw new Error("order is not a number. Write a number, such as order: 1.");
+  const color = data["color"];
+  if (color !== undefined && !roleColors.includes(color))
+    throw new Error(`color is "${String(color)}". Use one of ${roleColors.join(", ")}, as an Agent's color.`);
+  const lasts = data["lasts"];
+  if (lasts !== undefined && lasts !== "turn")
+    throw new Error(`lasts is "${String(lasts)}". The one value is turn, or leave it out.`);
+  return {
+    name,
+    order: order ?? Number.MAX_SAFE_INTEGER,
+    description: file.description ?? "",
+    ...color === undefined ? {} : { color },
+    rules: (file.body ?? "").trim(),
+    deny: listOf2(data["deny"], "deny").map((rule, index) => gateOf(rule, `deny[${index}]`)),
+    ask: listOf2(data["ask"], "ask").map((rule, index) => gateOf(rule, `ask[${index}]`)),
+    ...lasts === undefined ? {} : { lasts },
+    after: listOf2(data["after"], "after").map((rule, index) => transitionOf(rule, `after[${index}]`)),
+    source: file.path
+  };
+}
+function listOf2(value, key) {
+  if (value === undefined)
+    return [];
+  if (!Array.isArray(value))
+    throw new Error(`${key} is not a list. Write each rule as an item that starts with "- ".`);
+  return value.map((item, index) => {
+    if (typeof item !== "object" || item === null || Array.isArray(item))
+      throw new Error(`${key}[${index}] is not a rule. Write a key such as write: "src/**".`);
+    return item;
+  });
+}
+function targetOf2(rule, where) {
+  const keys = targetKeys3.filter((key) => rule[key] !== undefined);
+  const [key] = keys;
+  if (key === undefined || keys.length > 1)
+    throw new Error(`${where} names ${keys.length === 0 ? "no target" : keys.join(" and ")}. Name exactly one of ${targetKeys3.join(", ")}.`);
+  if (key === "skill" && !where.startsWith("deny"))
+    throw new Error(`${where} names a skill. Only a deny rule names a Skill.`);
+  return { key, [key]: patternsOf(rule[key], `${where}.${key}`) };
+}
+function patternsOf(value, where) {
+  const patterns = typeof value === "string" ? [value] : value;
+  if (!Array.isArray(patterns) || patterns.length === 0 || !patterns.every((item) => typeof item === "string" && item !== "" && item !== "!")) {
+    throw new Error(`${where} is not a pattern. Write one pattern, or a list of them.`);
+  }
+  if (patterns.every((item) => item.startsWith("!")))
+    throw new Error(`${where} only leaves calls out. Add a pattern without "!" for them to leave out of, such as ["**", "!docs/**"].`);
+  return value;
+}
+function gateOf(rule, where) {
+  const { key, ...target } = targetOf2(rule, where);
+  for (const field of Object.keys(rule)) {
+    if (field !== key && field !== "reason")
+      throw new Error(`${where} has "${field}". A rule holds one target, and may add reason.`);
+  }
+  const reason = rule["reason"];
+  if (reason !== undefined && typeof reason !== "string")
+    throw new Error(`${where}.reason is not text.`);
+  return { ...target, ...reason === undefined ? {} : { reason } };
+}
+function transitionOf(rule, where) {
+  const { key, ...target } = targetOf2(rule, where);
+  for (const field of Object.keys(rule)) {
+    if (field !== key && field !== "enter")
+      throw new Error(`${where} has "${field}". A transition holds one target and enter.`);
+  }
+  const enter = rule["enter"];
+  if (typeof enter !== "string" || !roleName.test(enter))
+    throw new Error(`${where}.enter is not a role name.`);
+  return { ...target, enter };
+}
+
+// ../../../../../private/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/cmod-publish-roles-tQ6qah/release/src/reader.ts
+function reader(mod) {
+  const folders = () => ["~/.claude/cmods/roles", `${sessions.current.project}/.claude/cmods/roles`];
+  return {
+    async read() {
+      const [files, agentTypes, skillFiles] = await Promise.all([fs.find(folders().map((folder) => `${folder}/*.md`)), agents.list(), skills.list()]);
+      const definitions = definitionsOf(folders(), files, agentTypes, skillFiles);
+      if (JSON.stringify(definitions) === JSON.stringify(mod.state.project.definitions))
+        return false;
+      mod.state.project.definitions = definitions;
+      return true;
+    },
+    onChange(listener) {
+      let watch = fs.onChange({ path: folders() }, listener);
+      sessions.current.onCwdChange(() => {
+        watch.remove();
+        watch = fs.onChange({ path: folders() }, listener);
+        return listener();
+      });
+      agents.onChange(listener);
+      skills.onChange(listener);
+    }
+  };
+}
+
+// ../../../../../private/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/cmod-publish-roles-tQ6qah/release/src/state.ts
 var initialState = {
   memory: {
     roleTab: null,
@@ -9384,7 +9023,7 @@ var initialState = {
   }
 };
 
-// ../../../../../private/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/cmod-publish-roles-X0uSPT/release/src/components/settings-tab.tsx
+// ../../../../../private/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/cmod-publish-roles-tQ6qah/release/src/components/settings-tab.tsx
 function SettingsTab({ mod, enter, defaultRole }) {
   const { definitions } = mod.state.project;
   const { failure } = mod.state.memory;
@@ -9411,15 +9050,7 @@ function SettingsTab({ mod, enter, defaultRole }) {
   }, /* @__PURE__ */ h(Text, null, `New sessions start in ${defaultRole === "" ? "the first role" : defaultRole}.`), /* @__PURE__ */ h(Text, {
     dimColor: true,
     wrap: "wrap"
-  }, "Change it under roles in /config, or for a project in .claude/cmods/roles/options.json.")), /* @__PURE__ */ h(Box, {
-    flexDirection: "column"
-  }, /* @__PURE__ */ h(Text, {
-    bold: true
-  }, "Hook scripts"), definitions.hooks.length === 0 ? /* @__PURE__ */ h(Text, {
-    dimColor: true
-  }, "None. Add a .ts file to hooks/ in one of the folders below.") : null, definitions.hooks.map((hook) => /* @__PURE__ */ h(Text, {
-    wrap: "truncate-end"
-  }, `${hook.name}  on ${hook.events.join(", ")}${hook.roles.length === 0 ? "" : `  in ${hook.roles.join(", ")}`}`))), definitions.problems.length === 0 ? /* @__PURE__ */ h(Text, {
+  }, "Change it under roles in /config, or for a project in .claude/cmods/roles/options.json.")), definitions.problems.length === 0 ? /* @__PURE__ */ h(Text, {
     dimColor: true
   }, "No problems.") : /* @__PURE__ */ h(Box, {
     flexDirection: "column"
@@ -9460,7 +9091,7 @@ function RoleLine({ role, isCurrent, enter }) {
   }, `    ${fact}`)));
 }
 
-// ../../../../../private/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/cmod-publish-roles-X0uSPT/release/src/views/roles.tsx
+// ../../../../../private/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/cmod-publish-roles-tQ6qah/release/src/views/roles.tsx
 function rolesView(enter, defaultRole) {
   return {
     id: "roles",
@@ -9487,7 +9118,7 @@ function shownTab(mod) {
   return mod.state.memory.roleTab === null ? "settings" : mod.state.session.tab;
 }
 
-// ../../../../../private/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/cmod-publish-roles-X0uSPT/release/src/widgets/role.tsx
+// ../../../../../private/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/cmod-publish-roles-tQ6qah/release/src/widgets/role.tsx
 function roleWidget(cycle) {
   return {
     id: "role",
@@ -9512,20 +9143,8 @@ function roleWidget(cycle) {
   };
 }
 
-// ../../../../../private/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/cmod-publish-roles-X0uSPT/release/src/mod.tsx
+// ../../../../../private/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/cmod-publish-roles-tQ6qah/release/src/mod.tsx
 var causeText = (cause) => cause.kind === "start" || cause.kind === "turn-end" ? cause.kind : `${cause.kind} ${cause.name}`;
-var commandsOf = (name, input) => name === "Bash" && typeof input["command"] === "string" ? parseShell(input["command"]).commands.map(({ argv }) => argv) : [];
-function filesOf(name, input, cwd) {
-  const path = typeof input["file_path"] === "string" ? [resolve8(cwd, input["file_path"])] : typeof input["notebook_path"] === "string" ? [resolve8(cwd, input["notebook_path"])] : [];
-  if (name === "Read")
-    return { read: path, changed: [] };
-  if (name === "Edit" || name === "Write" || name === "NotebookEdit")
-    return { read: [], changed: path };
-  if (name !== "Bash" || typeof input["command"] !== "string")
-    return { read: [], changed: [] };
-  const { reads, writes } = parseShell(input["command"]);
-  return { read: reads.map((file) => resolve8(cwd, file)), changed: writes.map((file) => resolve8(cwd, file)) };
-}
 function listOfRoles(state) {
   const defined = state.project.definitions?.roles ?? [];
   const problems = [...state.memory.failure === "" ? [] : [`- ${state.memory.failure}`], ...(state.project.definitions?.problems ?? []).map(({ source, message }) => `- ${source}: ${message}`)];
@@ -9552,7 +9171,6 @@ function rolesViewOf(state, defaultRole) {
   const names = (definitions?.roles ?? []).map(({ name }) => name);
   return {
     roles: (definitions?.roles ?? []).map((role) => ({ name: role.name, description: role.description, ...role.color === undefined ? {} : { color: role.color }, order: role.order, facts: factsOf(role) })),
-    hooks: (definitions?.hooks ?? []).map(({ name, events, roles: names }) => ({ name, events: [...events], roles: [...names] })),
     problems: [...state.memory.failure === "" ? [] : [{ source: "roles", message: state.memory.failure }], ...(definitions?.problems ?? []).map(({ source, message }) => ({ source, message }))],
     folders: [...definitions?.folders ?? []],
     defaultRole: names.includes(defaultRole) ? defaultRole : names[0] ?? ""
@@ -9570,7 +9188,7 @@ var roles = defineMod({
   async setup(mod) {
     const stepsAside = await mods.isLoaded("cmod-claude-code");
     const defaultRole = () => mod.options.defaultRole;
-    const link = connect(mod);
+    const roleFiles = reader(mod);
     const commands = mod.use(roleCommands());
     mod.use(permissions(roleRules));
     const offers = mod.use(roleOffers());
@@ -9594,6 +9212,20 @@ var roles = defineMod({
         return "No roles yet. Add a role file to ~/.claude/cmods/roles/, such as review.md.";
       return enter(role, { kind: "command", name: by });
     };
+    const failed = (failure) => {
+      if (failure !== undefined)
+        throw new Error(failure);
+    };
+    const rolesProvided = provide("roles/Roles", {
+      roles: () => rolesViewOf(mod.state, defaultRole()),
+      current: () => {
+        const { roleTab } = mod.state.memory;
+        return { role: roleOf(mod.state, undefined)?.name ?? null, tab: roleTab === null ? null : { title: roleTab.title, markdown: roleTab.markdown } };
+      },
+      enter: (role) => failed(enter(role, { kind: "command", name: "panel" })),
+      cycle: () => failed(cycle("band"))
+    });
+    const changed = () => rolesProvided.tell("Change", {});
     const toastFailure = (role, failure) => void (failure === undefined || mod.toast.error(`Roles could not enter ${role}`, { description: failure }));
     const enterFromPanel = (role) => enter(role, { kind: "command", name: "panel" });
     const cycleFromBand = () => cycle("band");
@@ -9616,7 +9248,7 @@ var roles = defineMod({
     }));
     mod.use(tool({
       name: "list_roles",
-      description: "List Roles' roles in order, with what each refuses, asks about, and enters, the role the session and each subagent is in, and each problem in the role files and hook scripts.",
+      description: "List Roles' roles in order, with what each refuses, asks about, and enters, the role the session and each subagent is in, and each problem in the role files.",
       isDeferred: true,
       execute: async () => {
         refresh();
@@ -9626,7 +9258,7 @@ var roles = defineMod({
     }));
     mod.use(slashCommand({
       name: "roles",
-      description: "Show or hide the Roles view: the roles, the hook scripts, and their problems",
+      description: "Show or hide the Roles view: the roles and their problems",
       immediate: true,
       reply: () => view?.toggle({ focus: true })
     }));
@@ -9638,23 +9270,20 @@ var roles = defineMod({
     };
     let rolesRead = Promise.resolve();
     const read = async () => {
-      const roles = link.readRoles();
+      const roles = roleFiles.read();
       rolesRead = roles.catch(() => {
         return;
       });
       try {
-        await roles;
+        const isChanged = await roles;
         syncRoles();
+        const hadFailure = mod.state.memory.failure !== "";
+        mod.state.memory.failure = "";
+        if (isChanged || hadFailure)
+          changed();
       } catch (error) {
         mod.state.memory.failure = `Roles could not read the roles: ${messageOf(error)}`;
-        return;
-      }
-      try {
-        await link.readScripts();
-        mod.state.memory.failure = "";
-        link.changed({ projectRoot: sessions.current.project });
-      } catch (error) {
-        mod.state.memory.failure = `Roles could not read the hook scripts: ${messageOf(error)}`;
+        changed();
       }
     };
     let reading;
@@ -9684,36 +9313,11 @@ var roles = defineMod({
       if (role !== undefined)
         enterRole(mod, role, agentId, cause);
     };
-    const runHooks = async (name, place, fields, commandLines = []) => {
-      const role = roleNameOf(mod.state, place.task);
-      const hooks = mod.state.project.definitions?.hooks ?? [];
-      if (!hooks.some(({ events, roles: names }) => events.includes(name) && (names.length === 0 || role !== undefined && names.includes(role))))
-        return [];
-      const cwd = place.cwd ?? sessions.current.cwd;
-      const input = {
-        hook_event_name: name,
-        session_id: sessions.current.id,
-        cwd,
-        ...place.task === undefined ? {} : { agent_id: place.task },
-        ...place.agentType === undefined ? {} : { agent_type: place.agentType },
-        ...fields
-      };
-      const effects = await link.hook(name, input, { session: { id: sessions.current.id, projectRoot: sessions.current.project, cwd }, role, agentId: place.task, commands: commandLines });
-      for (const effect of effects)
-        if ("enter" in effect)
-          enterRole(mod, effect.enter, place.task, { kind: "hook", name: effect.hook });
-      return effects;
-    };
     const toldRules = (agentId, always) => {
       const role = agentId === undefined ? undefined : rulesToTell(mod.state, agentId, always);
-      return role === undefined ? [] : [{ context: rulesOf(role) }];
+      return role === undefined ? undefined : rulesOf(role);
     };
-    const toolFields = (call, cwd) => ({
-      tool_name: call.name,
-      tool_input: call.input,
-      tool_use_id: call.callId ?? "",
-      files: filesOf(call.name, call.input, cwd)
-    });
+    const noteOf = (note) => note === undefined ? undefined : { note };
     const startRole = (agentType) => {
       const definitions = mod.state.project.definitions;
       if (mod.state.session.roles.main !== undefined || definitions === null)
@@ -9723,33 +9327,19 @@ var roles = defineMod({
       const initial = fromAgent ?? (names.includes(defaultRole()) ? defaultRole() : names[0]);
       enterAs(initial, undefined, fromAgent === undefined || agentType === undefined ? { kind: "start" } : { kind: "agent", name: agentType });
     };
-    let sessionStartNote = Promise.resolve(undefined);
     sessions.current.beforeSessionStart((start) => {
-      sessionStartNote = (async () => {
-        await definitionsRead();
-        startRole(start.agentType);
-        return answersOf(await runHooks("SessionStart", start, { source: start.source })).note;
-      })().catch((error) => {
-        mod.log(`The SessionStart hook scripts failed: ${messageOf(error)}`, { level: "error" });
-        return;
-      });
+      definitionsRead().then(() => startRole(start.agentType)).catch((error) => mod.log(`Roles could not start the session in its role: ${messageOf(error)}`, { level: "error" }));
       return;
     });
-    sessions.current.onSessionEnd((end) => runHooks("SessionEnd", end, { reason: end.reason }));
     const startedTasks = new Set;
     sessions.current.agents.beforePrompt(async (message) => {
       if (message.task === undefined) {
         await definitionsRead();
-        const startNote = await sessionStartNote;
         startRole(sessions.current.agentType);
         const skill = /^\/([^\s]+)/.exec(message.text)?.[1];
         if (skill !== undefined)
           enterAs(skillRoleOf(mod.state, skill), undefined, { kind: "skill", name: skill });
-        const { refuse, note } = answersOf([...startNote === undefined ? [] : [{ context: startNote }], ...await runHooks("UserPromptSubmit", {}, { prompt: message.text })]);
-        if (refuse !== undefined)
-          return { refuse };
-        sessionStartNote = Promise.resolve(undefined);
-        return note === undefined ? undefined : { note };
+        return;
       }
       if (startedTasks.has(message.task))
         return;
@@ -9757,54 +9347,25 @@ var roles = defineMod({
       const agentType = message.agentType;
       if (agentType !== undefined)
         enterAs(mod.state.project.definitions?.agentRoles[agentType], message.task, { kind: "agent", name: agentType });
-      const { note } = answersOf([...await runHooks("SubagentStart", message, { agent_type: agentType }), ...toldRules(message.task, true)]);
-      return note === undefined ? undefined : { note };
+      return noteOf(toldRules(message.task, true));
     });
-    sessions.current.beforePermissionCheck(async (check) => {
-      const effects = [...await runHooks("PreToolUse", check, toolFields(check, check.cwd), commandsOf(check.name, check.input)), ...toldRules(check.task, false)];
-      const { refuse, ask, note } = answersOf(effects);
-      const withNote = note === undefined ? {} : { note };
-      return refuse !== undefined ? { refuse, ...withNote } : ask !== undefined ? { ask, ...withNote } : note === undefined ? undefined : { note };
-    });
-    sessions.current.agents.beforeToolResult(async (result) => {
+    sessions.current.beforePermissionCheck((check) => noteOf(toldRules(check.task, false)));
+    sessions.current.agents.beforeToolResult((result) => {
       const skill = result.name === "Skill" ? result.input["skill"] : undefined;
       if (typeof skill === "string")
         enterAs(skillRoleOf(mod.state, skill), result.task, { kind: "skill", name: skill });
-      const outcome = result.isError ? { error: typeof result.output === "string" ? result.output : JSON.stringify(result.output) } : { tool_response: result.output };
-      const event = result.isError ? "PostToolUseFailure" : "PostToolUse";
-      const effects = [...await runHooks(event, { task: result.task, cwd: result.cwd }, { ...toolFields(result, result.cwd), ...outcome }, commandsOf(result.name, result.input)), ...toldRules(result.task, false)];
-      const { note } = answersOf(effects);
-      return note === undefined ? undefined : { note };
+      return noteOf(toldRules(result.task, false));
     });
-    sessions.current.agents.beforeTurnEnd(async (turn) => {
-      const { task, agentType } = turn.prompt;
-      const ending = turn.answer === undefined ? {} : { last_assistant_message: turn.answer };
-      if (task !== undefined) {
-        const { refuse, note } = answersOf(await runHooks("SubagentStop", turn.prompt, { agent_type: agentType, stop_hook_active: turn.isAfterRefusal === true, ...ending }));
-        return refuse !== undefined ? { refuse } : note === undefined ? undefined : { note };
-      }
+    sessions.current.agents.beforeTurnEnd((turn) => {
+      if (turn.prompt.task !== undefined)
+        return;
       const { previous } = mod.state.session;
       if (roleOf(mod.state, undefined)?.lasts === "turn" && previous !== null)
         enterAs(previous, undefined, { kind: "turn-end" });
-      const { refuse, note } = answersOf(await runHooks("Stop", {}, { stop_hook_active: turn.isAfterRefusal === true, ...ending }));
-      return refuse !== undefined ? { refuse } : note === undefined ? undefined : { note };
-    });
-    sessions.current.beforeContextEnd(async () => {
-      await runHooks("PreCompact", {}, {});
       return;
     });
-    sessions.current.onNotification((notification) => runHooks("Notification", notification, { message: notification.text }));
-    link.onChange(() => refresh());
-    onRoleEntered(mod, () => link.changed({ session: sessions.current.id }));
-    link.answer({
-      roles: () => rolesViewOf(mod.state, defaultRole()),
-      current: () => {
-        const { roleTab } = mod.state.memory;
-        return { role: roleOf(mod.state, undefined)?.name ?? null, tab: roleTab === null ? null : { title: roleTab.title, markdown: roleTab.markdown } };
-      },
-      enter: enterFromPanel,
-      cycle: cycleFromBand
-    });
+    roleFiles.onChange(() => refresh());
+    onRoleEntered(mod, changed);
     refresh();
     return {
       current: async ({ agentId }) => ({ role: roleNameOf(mod.state, agentId) ?? null }),
@@ -9817,19 +9378,19 @@ var roles = defineMod({
       showTab: async ({ title, markdown }) => {
         mod.state.memory.roleTab = { title, markdown };
         mod.state.session.tab = "role";
-        link.changed({ session: sessions.current.id });
+        changed();
         return {};
       },
       hideTab: async () => {
         mod.state.memory.roleTab = null;
-        link.changed({ session: sessions.current.id });
+        changed();
         return {};
       }
     };
   }
 });
 
-// ../../../../../private/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/cmod-publish-roles-X0uSPT/release/hooks/register.ts
+// ../../../../../private/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/cmod-publish-roles-tQ6qah/release/hooks/register.ts
 function register(addHook, options) {
   registerMod(addHook, roles, options);
   registerPermissionCheck(addHook);
