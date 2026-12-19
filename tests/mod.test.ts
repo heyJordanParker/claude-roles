@@ -16,17 +16,15 @@ type Given = {
   readonly rulebook?: typeof rulebook & { readonly isStarted?: false }
   readonly agentType?: string
   readonly isStarted?: false
-  readonly withClaudeCodeUi?: true
 }
 
-async function started({ claudeFiles = {}, defaultRole, rulebook: rules = rulebook, agentType, isStarted, withClaudeCodeUi }: Given = {}) {
+async function started({ claudeFiles = {}, defaultRole, rulebook: rules = rulebook, agentType, isStarted }: Given = {}) {
   const project = temporaryFolder()
   const tested = testMod(roles, {
     projectRoot: project,
     options: defaultRole === undefined ? {} : { defaultRole },
     files: Object.fromEntries(Object.entries({ ...roleFiles, ...claudeFiles }).map(([path, text]) => [`/test/home/.claude/${path}`, text])),
     providers: [rules],
-    ...(withClaudeCodeUi === undefined ? {} : { dependencies: { 'cmod-claude-code': {} } as never }),
   })
   tested.fakes.session.usage = listing(Object.keys(claudeFiles))
   if (isStarted !== false) {
@@ -42,6 +40,14 @@ async function rolesApi() {
   return provided
 }
 
+async function switchTo(role: string) {
+  await (await rolesApi()).enter(role)
+}
+
+async function cycleRoles() {
+  await (await rolesApi()).cycle()
+}
+
 function listing(paths: readonly string[]) {
   const agents = paths.flatMap((path) => /^agents\/(.+)\.md$/.exec(path)?.slice(1) ?? []).map((agentType) => ({ agentType, source: 'userSettings' }))
   const skillFrontmatter = paths.flatMap((path) => /^skills\/([^/]+)\/SKILL\.md$/.exec(path)?.slice(1) ?? []).map((name) => ({ name, source: 'userSettings' }))
@@ -54,18 +60,17 @@ const skillCall = (skill: string, agentId?: string) => ({ tool: 'Skill', skill, 
 
 const rule = (id: string, role?: string): ListedRule => ({ id, description: id, severity: 'error', metadata: role === undefined ? {} : { role } })
 
-test('a session starts in the first role, Claude reads its rules, and the widget shows it', async () => {
+test('a session starts in the first role, and Claude reads its rules', async () => {
   const { tested } = await started()
 
   const context = await tested.fire('prompt.context', { blocks: [] } as never, { blocks: [] } as never)
 
   expect(JSON.stringify(context)).toContain('Role: propose (plan before you build)\\n\\nYou are proposing.')
-  expect(await tested.lines(BelowPrompt)).toEqual(['role  propose'])
 })
 
 test('Claude lists the roles in order, with their gates, and the role the session is in', async () => {
   const { tested } = await started()
-  await tested.type('/build')
+  await switchTo('build')
 
   const listed = await tested.callTool('list_roles', {})
 
@@ -90,8 +95,8 @@ test("roles entered in a row give Claude the last one's rules once, as a note wi
   const { tested } = await started()
   await tested.fire('prompt.context', { blocks: [] } as never, { blocks: [] } as never)
 
-  await tested.type('/role')
-  await tested.type('/role')
+  await cycleRoles()
+  await cycleRoles()
   await tested.settle()
 
   await claudeCodeOf(tested).fire('UserPromptSubmit', { prompt: 'Go on' } as never)
@@ -118,30 +123,33 @@ test('propose refuses an edit in the tree and allows a plan, with the role in th
   expect(commit).toEqual({ decision: 'deny', reason: 'The propose role refuses git commit.' })
 })
 
-test('/role moves to the next role, the hotkey to the one after, and build refuses subagents', async () => {
+test('cycle moves to the next role, again to the one after, and build refuses subagents', async () => {
   const { tested } = await started()
 
-  expect(await tested.type('/role')).toEqual({})
+  await cycleRoles()
   const listed = await claudeCodeOf(tested).fire('agent.offer', { agent: 'explorer' } as never)
   expect(tested.state.session.roles.main).toBe('build')
   expect(listed).toMatchObject({ isOffered: false })
 
-  await tested.hotkey('cycle')
+  await cycleRoles()
   expect(tested.state.session.roles.main).toBe('commit')
-  expect(await tested.type('/role ship')).toEqual({ text: '/role failed: "ship" is not a role. The roles are propose, build, commit.' })
+  await expect(switchTo('ship')).rejects.toThrow('"ship" is not a role. The roles are propose, build, commit.')
 })
 
-test('each role gets a slash command of its own', async () => {
+test('Roles draws nothing and adds no slash command or hotkey: clients draw it from roles/Roles', async () => {
   const { tested } = await started()
 
-  await tested.type('/build')
-
-  expect(tested.state.session.roles.main).toBe('build')
+  expect(await tested.lines(BelowPrompt)).toEqual([])
+  await expect(tested.type('/role')).rejects.toThrow('no slash command /role')
+  await expect(tested.type('/roles')).rejects.toThrow('no slash command /roles')
+  await expect(tested.type('/build')).rejects.toThrow('no slash command /build')
+  await expect(tested.hotkey('cycle')).rejects.toThrow()
+  await expect(tested.shown.view.lines()).rejects.toThrow()
 })
 
 test('a commit in commit role enters propose and tells Claude', async () => {
   const { tested } = await started()
-  await tested.type('/role commit')
+  await switchTo('commit')
 
   const result = await claudeCodeOf(tested).fire('tool.call', { tool: 'Bash', command: 'git commit -m "ship"', tool_use_id: 'toolu_1' } as never, { result: 'committed' } as never)
 
@@ -152,7 +160,7 @@ test('a commit in commit role enters propose and tells Claude', async () => {
 test('a role hides the Skills and Agent types its deny names, and offers the rest, the role in each reason', async () => {
   const { tested } = await started()
   const inPropose = await claudeCodeOf(tested).fire('agent.offer', { agent: 'explorer' } as never)
-  await tested.type('/build')
+  await switchTo('build')
 
   expect(inPropose).toMatchObject({ isOffered: true })
   expect(await claudeCodeOf(tested).fire('tool.call', skillCall('tools:deliver-release'))).toEqual({ deny: 'The build role refuses the deliver* except deliver-notes Skill. Building ships nothing.' })
@@ -167,10 +175,10 @@ test('a role hides the tools its deny names, and a switch that changes them upda
   const refused = await claudeCodeOf(tested).fire('tool.call', { tool: 'WebSearch', input: { query: 'roles' }, tool_use_id: 'toolu_search' } as never)
   const beforeBuild = invalidations()
 
-  await tested.type('/build')
+  await switchTo('build')
   await tested.settle()
   const afterBuild = invalidations()
-  await tested.type('/commit')
+  await switchTo('commit')
   await tested.settle()
 
   expect(inPropose).toMatchObject({ isOffered: false })
@@ -232,15 +240,15 @@ test("a subagent's first prompt gives it its role's rules", async () => {
   expect(second).toBeUndefined()
 })
 
-test('the Roles view lists every role with its gates, transitions, and the starting role', async () => {
-  const { tested } = await started()
+test('roles/Roles lists every role with its gates, transitions, and the starting role', async () => {
+  await started()
 
-  await tested.type('/roles')
-  const shown = (await tested.shown.view.lines()).join('\n')
+  const view = await (await rolesApi()).roles()
+  const facts = view.roles.flatMap((role) => role.facts)
 
-  expect(shown).toContain('refuses edits to ** except docs/plans/**')
-  expect(shown).toContain('New sessions start in the first role.')
-  expect(shown).toContain('enters propose after git commit')
+  expect(facts).toContain('refuses edits to ** except docs/plans/**')
+  expect(facts).toContain('enters propose after git commit')
+  expect(view.defaultRole).toBe('propose')
 })
 
 test('another mod reads the role, enters one, and fills the role tab', async () => {
@@ -249,15 +257,14 @@ test('another mod reads the role, enters one, and fills the role tab', async () 
   expect(await tested.api['current']?.({})).toEqual({ role: 'propose' })
   await tested.api['enter']?.({ role: 'build', by: 'review-mod' })
   await tested.api['showTab']?.({ title: 'Review', markdown: '# Checklist' })
-  await tested.type('/roles')
 
   expect(tested.state.session.roles.main).toBe('build')
-  expect((await tested.shown.view.lines()).join('\n')).toContain('Checklist')
+  expect((await (await rolesApi()).current()).tab).toEqual({ title: 'Review', markdown: '# Checklist' })
 })
 
 test("rulebook turns a rule off for an agent outside the rule's role, and leaves it on inside it", async () => {
   const { tested } = await started()
-  await tested.type('/role build')
+  await switchTo('build')
   await tested.api['enter']?.({ role: 'propose', agentId: 'agent-7', by: 'test' })
   const rules = [rule('no-code-while-proposing', 'propose'), rule('no-secrets')]
 
@@ -303,8 +310,8 @@ test('a Skill whose metadata names no role file is a problem Claude lists', asyn
 
 test('a role that lasts a turn returns to the role before it when the turn ends', async () => {
   const { tested } = await started()
-  await tested.type('/build')
-  await tested.type('/commit')
+  await switchTo('build')
+  await switchTo('commit')
   await tested.add({ type: Prompt, text: 'Commit it' })
 
   await tested.raise.beforeTurnEnd({ answer: 'Committed.' })
@@ -313,8 +320,8 @@ test('a role that lasts a turn returns to the role before it when the turn ends'
   expect((await tested.api['entries']?.({})) as unknown).toMatchObject({
     entries: [
       { role: 'propose', cause: 'start' },
-      { role: 'build', cause: 'command build' },
-      { role: 'commit', cause: 'command commit' },
+      { role: 'build', cause: 'command roles/Roles' },
+      { role: 'commit', cause: 'command roles/Roles' },
       { role: 'build', cause: 'turn-end' },
     ],
   })
@@ -363,7 +370,6 @@ test('a session saved in a role whose file is gone shows no role and refuses not
   const edit = await tested.fire('tool.check', check('Write', { file_path: join(project, 'src/app.ts'), content: 'x' }), { decision: 'allow' })
 
   expect(edit).toEqual({ decision: 'allow' })
-  expect(await tested.lines(BelowPrompt)).toEqual([])
   expect((await rolesApi.current()).role).toBeNull()
 })
 
@@ -399,10 +405,10 @@ test('cmod-claude-code reads the roles and the role of this session through role
   expect(view.roles.map(({ name, order }) => `${order} ${name}`)).toEqual(['1 propose', '2 build', '3 commit'])
   expect(view.roles[0]?.facts).toEqual(['refuses edits to ** except docs/plans/**', 'refuses git commit', 'refuses the WebSearch tool'])
   expect(view.defaultRole).toBe('propose')
-  expect(await rolesApi.current()).toEqual({ role: 'propose', tab: null })
+  expect(await rolesApi.current()).toEqual({ role: 'propose', agents: {}, tab: null })
 
   await rolesApi.enter('commit')
-  expect(await tested.lines(BelowPrompt)).toEqual(['role  commit'])
+  expect(tested.state.session.roles.main).toBe('commit')
   await rolesApi.cycle()
   expect((await rolesApi.current()).role).toBe('propose')
   await expect(rolesApi.enter('ship')).rejects.toThrow('"ship" is not a role. The roles are propose, build, commit.')
@@ -413,24 +419,15 @@ test('roles/Roles tells this session a change for each role entry, each tab, and
   let changes = 0
   rolesApi.onChange(() => void (changes += 1))
 
-  await tested.type('/role')
+  await cycleRoles()
   await tested.fire('cmod.call', { to: 'roles', method: 'showTab', input: { title: 'Plan', markdown: '# Plan' } } as never)
   await tested.settle()
   expect(changes).toBe(2)
-  expect(await rolesApi.current()).toEqual({ role: 'build', tab: { title: 'Plan', markdown: '# Plan' } })
+  expect(await rolesApi.current()).toEqual({ role: 'build', agents: {}, tab: { title: 'Plan', markdown: '# Plan' } })
 
   await tested.callTool('list_roles', {})
   await tested.settle()
   expect(changes).toBe(2)
-})
-
-test('while cmod-claude-code runs, it draws the role pill and the Roles view, and the role commands and hotkey stay', async () => {
-  const { tested, rolesApi } = await started({ withClaudeCodeUi: true })
-
-  expect(await tested.lines(BelowPrompt)).toEqual([])
-  expect(await tested.type('/roles')).toEqual({})
-  await tested.hotkey('cycle')
-  expect((await rolesApi.current()).role).toBe('build')
 })
 
 async function savedRoles(claudeFiles: Readonly<Record<string, string>> = {}) {

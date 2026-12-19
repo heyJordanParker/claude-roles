@@ -1,5 +1,10 @@
 # Changelog
 
+## [5.0.0]
+
+- Breaking: Roles draws nothing and knows nothing of Claude Code. Its role pill, Roles view, Settings tab, `/role`, `/roles`, one `/<role>` per role, and the shift+tab hotkey leave Roles; cmod-claude-code 0.1.17 draws all of them from `roles/Roles`. Without cmod-claude-code, roles still refuse and ask by their rules, and Claude still lists them with `list_roles`.
+- `current()` on `roles/Roles` also answers `agents`, each subagent's role by its id.
+
 ## [4.0.0]
 
 - Breaking: a role is its rules. Roles drops hook scripts and the claude-roles program. Scripts in `~/.claude/cmods/roles/hooks/` and a project's `.claude/cmods/roles/hooks/` no longer run; write each as a `deny` or `ask` rule in a role file instead.

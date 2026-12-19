@@ -1,18 +1,14 @@
 import { permissions } from '../node_modules/@cmodjs/core/jobs/permissions.js'
 import { prompt } from '../node_modules/@cmodjs/core/jobs/prompt.js'
-import { slashCommand } from '../node_modules/@cmodjs/core/jobs/slash-command.js'
 import { tool } from '../node_modules/@cmodjs/core/jobs/tool.js'
-import { defineMod, messageOf, mods, provide, sessions, type View } from '../node_modules/@cmodjs/core/mod.js'
+import { defineMod, messageOf, provide, sessions } from '../node_modules/@cmodjs/core/mod.js'
 import { option } from '../node_modules/@cmodjs/core/options.js'
-import { roleCommands, nextRole } from './jobs/role-commands.js'
 import { factsOf, roleOffers, roleRules, roleTransitions } from './jobs/role-gates.js'
 import { ruleRoles } from './jobs/rule-roles.js'
-import { enterRole, roleNameOf, roleOf, onRoleEntered, rulesToTell, skillRoleOf } from './role-state.js'
+import { enterRole, nextRole, roleNameOf, roleOf, onRoleEntered, rulesToTell, skillRoleOf } from './role-state.js'
 import { rulesOf, type EntryCause } from './protocol.js'
 import { reader } from './reader.js'
 import { initialState, type RolesState } from './state.js'
-import { rolesView } from './views/roles.js'
-import { roleWidget } from './widgets/role.js'
 import type { RolesSession, RolesView } from '../types/index.js'
 
 const causeText = (cause: EntryCause) => (cause.kind === 'start' || cause.kind === 'turn-end' ? cause.kind : `${cause.kind} ${cause.name}`)
@@ -53,15 +49,10 @@ export const roles = defineMod({
   options: {
     defaultRole: option.text({ title: 'Starting role', description: 'The role a new session starts in. Leave it empty to start in the first role.', default: '' }),
   },
-  hotkeys: {
-    cycle: { title: 'Switch to the next role', default: 'shift+tab' },
-  },
 
   async setup(mod) {
-    const stepsAside = await mods.isLoaded('cmod-claude-code')
     const defaultRole = () => mod.options.defaultRole
     const roleFiles = reader(mod)
-    const commands = mod.use(roleCommands())
     mod.use(permissions(roleRules))
     const offers = mod.use(roleOffers())
     mod.use(roleTransitions())
@@ -91,36 +82,17 @@ export const roles = defineMod({
       roles: () => rolesViewOf(mod.state, defaultRole()),
       current: (): RolesSession => {
         const { roleTab } = mod.state.memory
-        return { role: roleOf(mod.state, undefined)?.name ?? null, tab: roleTab === null ? null : { title: roleTab.title, markdown: roleTab.markdown } }
+        return {
+          role: roleOf(mod.state, undefined)?.name ?? null,
+          agents: { ...mod.state.session.roles.agents },
+          tab: roleTab === null ? null : { title: roleTab.title, markdown: roleTab.markdown },
+        }
       },
-      enter: (role: string) => failed(enter(role, { kind: 'command', name: 'panel' })),
-      cycle: () => failed(cycle('band')),
+      enter: (role: string) => failed(enter(role, { kind: 'command', name: 'roles/Roles' })),
+      cycle: () => failed(cycle('roles/Roles')),
     })
     const changed = () => rolesProvided.tell('Change', {})
-    const toastFailure = (role: string, failure: string | undefined) => void (failure === undefined || mod.toast.error(`Roles could not enter ${role}`, { description: failure }))
 
-    const enterFromPanel = (role: string) => enter(role, { kind: 'command', name: 'panel' })
-    const cycleFromBand = () => cycle('band')
-    let view: View | undefined
-    if (!stepsAside) {
-      view = mod.views.add(rolesView((role) => toastFailure(role, enterFromPanel(role)), defaultRole))
-      mod.widgets.add(roleWidget(() => toastFailure('the next role', cycleFromBand())))
-    }
-    mod.hotkeys.cycle.onPress(() => toastFailure('the next role', cycle('hotkey')))
-
-    mod.use(
-      slashCommand({
-        name: 'role',
-        description: 'Switch to the next role, or to the role you name',
-        argumentHint: '[role]',
-        immediate: true,
-        reply: ({ args }) => {
-          const named = args.trim()
-          const failure = named === '' ? cycle('role') : enter(named, { kind: 'command', name: 'role' })
-          return failure === undefined ? undefined : `/role failed: ${failure}`
-        },
-      }),
-    )
     mod.use(
       tool({
         name: 'list_roles',
@@ -133,18 +105,7 @@ export const roles = defineMod({
         },
       }),
     )
-    mod.use(
-      slashCommand({
-        name: 'roles',
-        description: 'Show or hide the Roles view: the roles and their problems',
-        immediate: true,
-        reply: () => view?.toggle({ focus: true }),
-      }),
-    )
-
     const syncRoles = () => {
-      const { definitions } = mod.state.project
-      if (definitions !== null) commands.sync(definitions)
       offers.sync()
     }
     let rolesRead: Promise<unknown> = Promise.resolve()

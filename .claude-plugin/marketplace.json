@@ -3,11 +3,11 @@
   "owner": {
     "name": "heyJordanParker"
   },
-  "description": "Define your own roles and hooks for Claude Code in Markdown and TypeScript files, and switch roles with one key.",
+  "description": "Define your own roles in Markdown files: what each role refuses and asks about, and when a session or subagent enters it.",
   "plugins": [
     {
       "name": "roles",
-      "description": "Define your own roles and hooks for Claude Code in Markdown and TypeScript files, and switch roles with one key.",
+      "description": "Define your own roles in Markdown files: what each role refuses and asks about, and when a session or subagent enters it.",
       "source": {
         "source": "archive",
         "url": "https://github.com/heyJordanParker/claude-roles/releases/download/v3.0.8/roles-3.0.8.zip",
