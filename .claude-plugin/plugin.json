@@ -1,8 +1,8 @@
 {
   "name": "roles",
   "displayName": "Roles",
-  "version": "4.0.0",
-  "description": "Define your own roles for Claude Code in Markdown files: what each role refuses and asks about. Switch roles with one key.",
+  "version": "5.0.0",
+  "description": "Define your own roles in Markdown files: what each role refuses and asks about, and when a session or subagent enters it.",
   "author": {
     "name": "Jordan Parker"
   },

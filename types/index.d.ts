@@ -29,6 +29,7 @@ export type RolesView = {
 
 export type RolesSession = {
   readonly role: string | null
+  readonly agents: Readonly<Record<string, string>>
   readonly tab: { readonly title: string; readonly markdown: string } | null
 }
 

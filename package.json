@@ -3,13 +3,7 @@
   "private": true,
   "type": "module",
   "cmod": {
-    "approve": true,
-    "hotkeys": {
-      "cycle": {
-        "title": "Switch to the next role",
-        "default": "shift+tab"
-      }
-    }
+    "approve": true
   },
   "files": [
     "hooks",

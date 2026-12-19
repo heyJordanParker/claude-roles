@@ -4265,8 +4265,6 @@ function filledButton({ key, label, hotkey, variant = "secondary", onPress }) {
 }
 
 // node_modules/@cmodjs/core/ui/areas.js
-var AbovePrompt = "abovePrompt";
-var BelowPrompt = "belowPrompt";
 var Working = "working";
 var TurnEnd2 = "turnEnd";
 
@@ -8368,152 +8366,6 @@ function addAfterCalls(job, targets, textFor, log) {
   });
 }
 
-// node_modules/@cmodjs/core/jobs/slash-command.js
-import { parse as parse2 } from "./cmod-vendor.js";
-
-// node_modules/@cmodjs/core/runtime/command-replies.js
-var keptReplies = 200;
-async function hashOf(text) {
-  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", Uint8Array.from(new TextEncoder().encode(text))));
-  return [...digest].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-}
-function repliesIn(row) {
-  return row.split(": ").map((_part, index, parts) => parts.slice(index).join(": "));
-}
-function serveCommandReplies({ claude, router, name, command, registered, isImmediate, toast, markdownIn, keepReplies }) {
-  const held = new Map;
-  const toastId = `command:${command}`;
-  let isTurnRunning = false;
-  let toasted;
-  const dismiss = () => {
-    if (toasted === undefined)
-      return;
-    toasted = undefined;
-    toast.dismiss(toastId);
-  };
-  const storeKey = async () => sessionKeyOf(name, "commandReplies", await claude.session.id());
-  const kept = async (row) => {
-    const replies = repliesIn(row);
-    const reply = replies.find((each) => held.has(each));
-    if (reply !== undefined)
-      return held.get(reply);
-    const stored = await claude.store.get(await storeKey());
-    if (!isObject(stored))
-      return;
-    for (const each of replies) {
-      const data = stored[await hashOf(each)];
-      if (data !== undefined)
-        return data;
-    }
-    return;
-  };
-  keepReplies(kept);
-  router.add("classic.UserPromptSubmit", async (e, next) => {
-    isTurnRunning = true;
-    return next(e);
-  });
-  router.add("classic.Stop", async (e, next) => {
-    isTurnRunning = false;
-    dismiss();
-    return next(e);
-  });
-  router.add("ui.render", async (e, next) => {
-    if (e.component !== "CommandOutput" || e.props.command !== registered())
-      return next(e);
-    if (toasted !== undefined && repliesIn(e.props.text).includes(toasted))
-      dismiss();
-    const data = await kept(e.props.text);
-    if (data === undefined)
-      return next(e);
-    const table = claude.ui.resolve(e);
-    return drawWith(table, () => elementOf(data, `${name}/command:`, () => {
-      return;
-    }), markdownIn(table, styledAt(e)));
-  });
-  return {
-    async answered(text, element) {
-      if (isImmediate && isTurnRunning) {
-        toasted = text;
-        toast(`/${command}`, { id: toastId, description: element ?? Markdown({ text }), duration: Infinity });
-      }
-      if (element === undefined)
-        return;
-      const data = elementData(element, () => -1);
-      held.set(text, data);
-      const key = await storeKey();
-      const stored = await claude.store.get(key);
-      const hash = await hashOf(text);
-      const others = Object.entries(isObject(stored) ? stored : {}).filter(([each]) => each !== hash);
-      await claude.store.set(key, Object.fromEntries([...others, [hash, data]].slice(-keptReplies)));
-    }
-  };
-}
-
-// node_modules/@cmodjs/core/jobs/slash-command.js
-var deadline3 = { ms: 30000, job: "slashCommand" };
-var commandName = /^[A-Za-z0-9_-]{1,64}$/;
-function slashCommand(options) {
-  const { name, description, argumentHint, immediate, reply } = options;
-  return (job) => {
-    const { mod, announce, reserveName } = job;
-    const { claude, router, report, answerInput, markdownIn, keepReplies } = engineOf(mod);
-    if (!commandName.test(name))
-      throw new Error(`${mod.name}: "${name}" is not a slash command name. Use 1 to 64 letters, digits, "_", or "-", without the slash.`);
-    const reserved = reserveName("slashCommand", name, `${mod.name}: the slash command /${name} is already added. Give each slashCommand its own name.`);
-    let registered;
-    claude.command.register({ name, description, ...argumentHint === undefined ? {} : { argumentHint }, ...immediate === undefined ? {} : { immediate } }).then(({ command }) => {
-      registered = command;
-    }, (error) => {
-      report({ id: `command:${name}`, message: `/${name} is not added`, error });
-    });
-    announce(`/${name}`);
-    const replies = serveCommandReplies({ claude, router, name: mod.name, command: name, registered: () => registered, isImmediate: immediate === true, toast: mod.toast, markdownIn, keepReplies });
-    const answering = router.add("command.run", async (e, next) => {
-      if (e.command !== registered)
-        return next(e);
-      try {
-        return await answerInput(async () => {
-          const answered = await withinDeadline(mod, deadline3, `/${name}`, () => reply({ args: e.args, positionals: splitWords(e.args) }, mod));
-          const text = typeof answered === "string" ? answered : answered?.text;
-          if (text !== undefined)
-            await replies.answered(text, answered !== undefined && typeof answered !== "string" && "element" in answered ? answered.element : undefined);
-          return answerOf(mod.name, answered);
-        }, () => next(e));
-      } catch (error) {
-        return { text: `/${name} failed: ${oneLine(error)}` };
-      }
-    });
-    return {
-      name,
-      remove() {
-        answering.remove();
-        reserved.remove();
-      }
-    };
-  };
-}
-function answerOf(name, reply) {
-  if (reply === undefined)
-    return {};
-  if (typeof reply === "string")
-    return { text: reply };
-  return { ...reply.text === undefined ? {} : { text: reply.text }, ...reply.note === undefined ? {} : { context: [modNote(name, reply.note)] } };
-}
-function splitWords(args) {
-  return parse2(args, (key) => `$${key}`).flatMap((entry) => {
-    if (typeof entry === "string")
-      return [entry];
-    if ("comment" in entry)
-      return [];
-    if (entry.op === "glob")
-      return [entry.pattern];
-    return [entry.op];
-  });
-}
-function oneLine(error) {
-  return messageOf(error).replace(/\s*\n\s*/g, " ");
-}
-
 // node_modules/@cmodjs/core/jobs/tool.js
 import { Validator } from "./cmod-vendor.js";
 var toolName = /^[A-Za-z0-9_-]{1,64}$/;
@@ -8612,9 +8464,6 @@ var fs = {
   stat: (path, options) => bound().fs.stat(path, options),
   onChange: (matcher, listener) => bound().fs.onChange(matcher, listener)
 };
-var mods = {
-  isLoaded: (name) => bound().mods.isLoaded(name)
-};
 var provide = (name, methods) => bound().provide(name, methods);
 var providers = (name) => bound().providers(name);
 function defineMod(definition) {
@@ -8629,7 +8478,12 @@ function defineMod(definition) {
   return definition;
 }
 
-// ../../../../../private/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/cmod-publish-roles-tQ6qah/release/src/role-state.ts
+// ../../../../../private/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/cmod-publish-roles-HCITbE/release/src/role-state.ts
+function nextRole(definitions, current) {
+  const names = definitions?.roles.map(({ name }) => name) ?? [];
+  const index = current === undefined ? -1 : names.indexOf(current);
+  return names[(index + 1) % names.length];
+}
 function roleNameOf(state, agentId) {
   const { roles } = state.session;
   return (agentId === undefined ? undefined : roles.agents[agentId]) ?? roles.main;
@@ -8679,49 +8533,7 @@ function rulesToTell(state, agentId, always) {
   return role;
 }
 
-// ../../../../../private/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/cmod-publish-roles-tQ6qah/release/src/jobs/role-commands.ts
-var ownCommands = new Set(["role", "roles"]);
-function nextRole(definitions, current) {
-  const names = definitions?.roles.map(({ name }) => name) ?? [];
-  const index = current === undefined ? -1 : names.indexOf(current);
-  return names[(index + 1) % names.length];
-}
-function roleCommands() {
-  return ({ mod, announce }) => {
-    const added = new Set;
-    announce("a command for each role");
-    return {
-      sync(definitions) {
-        for (const role of definitions.roles) {
-          if (added.has(role.name) || ownCommands.has(role.name))
-            continue;
-          added.add(role.name);
-          try {
-            mod.use(slashCommand({
-              name: role.name,
-              description: role.description === "" ? `Switch to the ${role.name} role` : `Switch to the ${role.name} role: ${role.description}`,
-              immediate: true,
-              reply: async () => {
-                if (!mod.state.project.definitions?.roles.some(({ name }) => name === role.name))
-                  return `/${role.name} no longer applies: its role file is gone.`;
-                try {
-                  enterRole(mod, role.name, undefined, { kind: "command", name: role.name });
-                  return;
-                } catch (error) {
-                  return `/${role.name} failed: ${messageOf(error)}`;
-                }
-              }
-            }));
-          } catch (error) {
-            mod.log(`/${role.name} is not added: ${messageOf(error)}`, { level: "warning" });
-          }
-        }
-      }
-    };
-  };
-}
-
-// ../../../../../private/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/cmod-publish-roles-tQ6qah/release/src/jobs/role-gates.ts
+// ../../../../../private/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/cmod-publish-roles-HCITbE/release/src/jobs/role-gates.ts
 var targetKeys2 = ["command", "read", "write", "fetch", "subagent", "tool", "skill"];
 var offerKeys = { tool: "tool", skill: "skill", agentType: "subagent" };
 function roleRules(state) {
@@ -8823,7 +8635,7 @@ function listOf(patterns) {
   return typeof patterns === "string" ? [patterns] : patterns;
 }
 
-// ../../../../../private/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/cmod-publish-roles-tQ6qah/release/src/jobs/rule-roles.ts
+// ../../../../../private/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/cmod-publish-roles-HCITbE/release/src/jobs/rule-roles.ts
 function offRules(state, check) {
   const role = roleNameOf(state, check.task);
   const off = check.rules.filter(({ metadata }) => typeof metadata["role"] === "string" && metadata["role"] !== role).map(({ id }) => [id, "off"]);
@@ -8849,7 +8661,7 @@ function ruleRoles() {
   };
 }
 
-// ../../../../../private/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/cmod-publish-roles-tQ6qah/release/src/protocol.ts
+// ../../../../../private/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/cmod-publish-roles-HCITbE/release/src/protocol.ts
 var roleColors = ["red", "blue", "green", "yellow", "purple", "orange", "pink", "cyan"];
 var roleName = /^[A-Za-z0-9_-]{1,64}$/;
 function rulesOf(role) {
@@ -8861,7 +8673,7 @@ function rulesOf(role) {
 // node_modules/@cmodjs/core/path.js
 import { basename as basename5, dirname as dirname3, extname, isAbsolute, join, normalize, relative, resolve as resolve8 } from "./cmod-vendor.js";
 
-// ../../../../../private/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/cmod-publish-roles-tQ6qah/release/src/definitions.ts
+// ../../../../../private/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/cmod-publish-roles-HCITbE/release/src/definitions.ts
 var targetKeys3 = ["command", "read", "write", "fetch", "subagent", "tool", "skill"];
 var roleKeys = new Set(["order", "color", "deny", "ask", "lasts", "after"]);
 function definitionsOf(folders, files, agents, skills) {
@@ -8980,7 +8792,7 @@ function transitionOf(rule, where) {
   return { ...target, enter };
 }
 
-// ../../../../../private/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/cmod-publish-roles-tQ6qah/release/src/reader.ts
+// ../../../../../private/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/cmod-publish-roles-HCITbE/release/src/reader.ts
 function reader(mod) {
   const folders = () => ["~/.claude/cmods/roles", `${sessions.current.project}/.claude/cmods/roles`];
   return {
@@ -9005,7 +8817,7 @@ function reader(mod) {
   };
 }
 
-// ../../../../../private/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/cmod-publish-roles-tQ6qah/release/src/state.ts
+// ../../../../../private/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/cmod-publish-roles-HCITbE/release/src/state.ts
 var initialState = {
   memory: {
     roleTab: null,
@@ -9023,127 +8835,7 @@ var initialState = {
   }
 };
 
-// ../../../../../private/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/cmod-publish-roles-tQ6qah/release/src/components/settings-tab.tsx
-function SettingsTab({ mod, enter, defaultRole }) {
-  const { definitions } = mod.state.project;
-  const { failure } = mod.state.memory;
-  const { roles } = mod.state.session;
-  if (definitions === null)
-    return /* @__PURE__ */ h(Text, {
-      dimColor: true
-    }, failure === "" ? "Loading the roles…" : failure);
-  return /* @__PURE__ */ h(Box, {
-    flexDirection: "column",
-    gap: 1
-  }, /* @__PURE__ */ h(Box, {
-    flexDirection: "column"
-  }, /* @__PURE__ */ h(Text, {
-    bold: true
-  }, "Roles"), definitions.roles.length === 0 ? /* @__PURE__ */ h(Text, {
-    dimColor: true
-  }, "No roles yet. Add a Markdown file to one of the folders below, such as review.md.") : null, definitions.roles.map((role) => /* @__PURE__ */ h(RoleLine, {
-    role,
-    isCurrent: role.name === roles.main,
-    enter
-  }))), /* @__PURE__ */ h(Box, {
-    flexDirection: "column"
-  }, /* @__PURE__ */ h(Text, null, `New sessions start in ${defaultRole === "" ? "the first role" : defaultRole}.`), /* @__PURE__ */ h(Text, {
-    dimColor: true,
-    wrap: "wrap"
-  }, "Change it under roles in /config, or for a project in .claude/cmods/roles/options.json.")), definitions.problems.length === 0 ? /* @__PURE__ */ h(Text, {
-    dimColor: true
-  }, "No problems.") : /* @__PURE__ */ h(Box, {
-    flexDirection: "column"
-  }, /* @__PURE__ */ h(Text, {
-    bold: true,
-    color: "red"
-  }, "Problems"), definitions.problems.map((problem) => /* @__PURE__ */ h(Text, {
-    color: "red"
-  }, `${problem.source}: ${problem.message}`))), /* @__PURE__ */ h(Box, {
-    flexDirection: "column"
-  }, /* @__PURE__ */ h(Text, {
-    bold: true
-  }, "Folders"), definitions.folders.map((folder) => /* @__PURE__ */ h(Text, {
-    dimColor: true,
-    wrap: "truncate-start"
-  }, folder)), /* @__PURE__ */ h(Text, {
-    dimColor: true
-  }, "A saved change applies to the next prompt.")));
-}
-function RoleLine({ role, isCurrent, enter }) {
-  const facts = factsOf(role);
-  return /* @__PURE__ */ h(Box, {
-    flexDirection: "column"
-  }, /* @__PURE__ */ h(Box, {
-    gap: 1
-  }, /* @__PURE__ */ h(Button, {
-    key: `enter:${role.name}`,
-    variant: isCurrent ? "primary" : "secondary",
-    label: role.name,
-    onPress: () => enter(role.name)
-  }, /* @__PURE__ */ h(Text, {
-    ...role.color === undefined ? {} : { color: role.color }
-  }, role.name)), /* @__PURE__ */ h(Text, {
-    dimColor: true,
-    wrap: "truncate-end"
-  }, role.description)), facts.map((fact) => /* @__PURE__ */ h(Text, {
-    dimColor: true
-  }, `    ${fact}`)));
-}
-
-// ../../../../../private/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/cmod-publish-roles-tQ6qah/release/src/views/roles.tsx
-function rolesView(enter, defaultRole) {
-  return {
-    id: "roles",
-    title: "Roles",
-    render: (mod) => {
-      const tab = shownTab(mod);
-      const { roleTab } = mod.state.memory;
-      const tabs = [...roleTab === null ? [] : [{ key: "role", label: roleTab.title }], { key: "settings", label: "Settings" }];
-      return /* @__PURE__ */ h(Tabs, {
-        tabs,
-        selected: tab,
-        onSelect: (key) => void (mod.state.session.tab = key)
-      }, tab === "role" && roleTab !== null ? /* @__PURE__ */ h(Markdown, {
-        text: roleTab.markdown.slice(0, 1e4)
-      }) : /* @__PURE__ */ h(SettingsTab, {
-        mod,
-        enter,
-        defaultRole: defaultRole()
-      }));
-    }
-  };
-}
-function shownTab(mod) {
-  return mod.state.memory.roleTab === null ? "settings" : mod.state.session.tab;
-}
-
-// ../../../../../private/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/cmod-publish-roles-tQ6qah/release/src/widgets/role.tsx
-function roleWidget(cycle) {
-  return {
-    id: "role",
-    title: "Role",
-    areas: [BelowPrompt, AbovePrompt],
-    render: (mod) => {
-      const role = roleOf(mod.state, undefined);
-      if (role === undefined)
-        return;
-      const { name, color } = role;
-      return /* @__PURE__ */ h(Button, {
-        key: "role",
-        plain: true,
-        label: `role: ${name}`,
-        onPress: cycle
-      }, /* @__PURE__ */ h(Text, {
-        dimColor: true
-      }, "role"), " ", color === undefined ? /* @__PURE__ */ h(Badge, null, name) : /* @__PURE__ */ h(Badge, {
-        color
-      }, name));
-    }
-  };
-}
-
-// ../../../../../private/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/cmod-publish-roles-tQ6qah/release/src/mod.tsx
+// ../../../../../private/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/cmod-publish-roles-HCITbE/release/src/mod.tsx
 var causeText = (cause) => cause.kind === "start" || cause.kind === "turn-end" ? cause.kind : `${cause.kind} ${cause.name}`;
 function listOfRoles(state) {
   const defined = state.project.definitions?.roles ?? [];
@@ -9182,14 +8874,9 @@ var roles = defineMod({
   options: {
     defaultRole: option.text({ title: "Starting role", description: "The role a new session starts in. Leave it empty to start in the first role.", default: "" })
   },
-  hotkeys: {
-    cycle: { title: "Switch to the next role", default: "shift+tab" }
-  },
   async setup(mod) {
-    const stepsAside = await mods.isLoaded("cmod-claude-code");
     const defaultRole = () => mod.options.defaultRole;
     const roleFiles = reader(mod);
-    const commands = mod.use(roleCommands());
     mod.use(permissions(roleRules));
     const offers = mod.use(roleOffers());
     mod.use(roleTransitions());
@@ -9220,32 +8907,16 @@ var roles = defineMod({
       roles: () => rolesViewOf(mod.state, defaultRole()),
       current: () => {
         const { roleTab } = mod.state.memory;
-        return { role: roleOf(mod.state, undefined)?.name ?? null, tab: roleTab === null ? null : { title: roleTab.title, markdown: roleTab.markdown } };
+        return {
+          role: roleOf(mod.state, undefined)?.name ?? null,
+          agents: { ...mod.state.session.roles.agents },
+          tab: roleTab === null ? null : { title: roleTab.title, markdown: roleTab.markdown }
+        };
       },
-      enter: (role) => failed(enter(role, { kind: "command", name: "panel" })),
-      cycle: () => failed(cycle("band"))
+      enter: (role) => failed(enter(role, { kind: "command", name: "roles/Roles" })),
+      cycle: () => failed(cycle("roles/Roles"))
     });
     const changed = () => rolesProvided.tell("Change", {});
-    const toastFailure = (role, failure) => void (failure === undefined || mod.toast.error(`Roles could not enter ${role}`, { description: failure }));
-    const enterFromPanel = (role) => enter(role, { kind: "command", name: "panel" });
-    const cycleFromBand = () => cycle("band");
-    let view;
-    if (!stepsAside) {
-      view = mod.views.add(rolesView((role) => toastFailure(role, enterFromPanel(role)), defaultRole));
-      mod.widgets.add(roleWidget(() => toastFailure("the next role", cycleFromBand())));
-    }
-    mod.hotkeys.cycle.onPress(() => toastFailure("the next role", cycle("hotkey")));
-    mod.use(slashCommand({
-      name: "role",
-      description: "Switch to the next role, or to the role you name",
-      argumentHint: "[role]",
-      immediate: true,
-      reply: ({ args }) => {
-        const named = args.trim();
-        const failure = named === "" ? cycle("role") : enter(named, { kind: "command", name: "role" });
-        return failure === undefined ? undefined : `/role failed: ${failure}`;
-      }
-    }));
     mod.use(tool({
       name: "list_roles",
       description: "List Roles' roles in order, with what each refuses, asks about, and enters, the role the session and each subagent is in, and each problem in the role files.",
@@ -9256,16 +8927,7 @@ var roles = defineMod({
         return listOfRoles(mod.state);
       }
     }));
-    mod.use(slashCommand({
-      name: "roles",
-      description: "Show or hide the Roles view: the roles and their problems",
-      immediate: true,
-      reply: () => view?.toggle({ focus: true })
-    }));
     const syncRoles = () => {
-      const { definitions } = mod.state.project;
-      if (definitions !== null)
-        commands.sync(definitions);
       offers.sync();
     };
     let rolesRead = Promise.resolve();
@@ -9390,7 +9052,7 @@ var roles = defineMod({
   }
 });
 
-// ../../../../../private/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/cmod-publish-roles-tQ6qah/release/hooks/register.ts
+// ../../../../../private/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/cmod-publish-roles-HCITbE/release/hooks/register.ts
 function register(addHook, options) {
   registerMod(addHook, roles, options);
   registerPermissionCheck(addHook);
