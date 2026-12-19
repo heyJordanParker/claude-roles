@@ -92,7 +92,6 @@ When a call matches and succeeds, the session enters `propose`, and Claude reads
 - A Skill with `role: <name>` under `metadata: roles:` in its frontmatter enters the role when it loads, typed as `/<skill>` or called by Claude.
 - An Agent with `role: <name>` under `metadata: roles:` starts there: a session run as that Agent, or a subagent of that type.
 - shift+tab moves to the next role.
-- A hook script answers `{ enter: '<name>' }`.
 - Another mod calls `mod.dependencies.roles.enter`.
 
 A new session starts in the Agent's role, else in the **Starting role** option, else in the first role. Set the option under roles in `/config`, or for a project in `.claude/cmods/roles/options.json` as `{ "defaultRole": "<name>" }`. A subagent whose Agent names no role works in the session's role.

@@ -1,6 +1,6 @@
 # How it works
 
-Roles is two parts: a mod that runs inside every Claude Code session, and the `claude-roles` program, one copy for the whole computer.
+Roles is one mod that runs inside every Claude Code session. It has no program: a role is its rules, and each session applies its own role's rules itself.
 
 ```text
 Claude Code
@@ -9,24 +9,16 @@ Claude Code
     │  switches roles: commands, shift+tab, Skills, Agents, transitions, lasts: turn
     │  decides each tool call against the current role's rules (cmod's permissions job)
     │  gives Claude the role's rules (cmod's prompt job)
-    │  draws the Role widget and the Roles view, unless cmod-claude-code runs, answers other mods
+    │  provides roles/Roles in its own session, for cmod-claude-code's pill and Roles view
+    │  draws its own Role widget and Roles view only while cmod-claude-code is not loaded
     │  answers rulebook's Check with the rules outside each agent's role
     │
-    │  reads the role files (cmod's fs.find) and each Agent's and Skill's roles.role metadata (agents.list, skills.list)
-    │
-    │  roles/Program, when a file changes, and on each event a hook script listens to in the current role
-    ▼
-claude-roles serve                cli/, one for the computer (cmod's singleInstance program)
-├── definitions                   hook scripts, per project
-├── engine                        runs hook scripts
-└── roles                         roles/Roles, asks the session's mod for each answer
+    └─ reads the role files (cmod's fs.find) and each Agent's and Skill's roles.role metadata (agents.list, skills.list), src/reader.ts
 ```
 
-## Why two parts
+## Why one part
 
-A mod runs in Claude Code's hooks environment, which has no Node and no Bun. The program runs in Bun, so it can import a hook script from your disk, and give the script the network, processes, and files. The mod keeps everything else, the role included, so an event no hook script listens to never waits on the program.
-
-The program copies a language server: one copy serves every session on the computer, as one language server serves every editor window. cmod's `program` job runs it with `singleInstance`, and the program provides the `roles/Program` interface, so the mod calls it through cmod's providers, as a VS Code extension calls its language server.
+Roles 3.x had a `claude-roles` program, one copy for the computer, that ran TypeScript hook scripts and answered `roles/Roles` by asking every session. Each session start, role switch, or read told every session to read again, so N sessions made N x N calls, up to 28,594 a minute on a reload. Roles 4.0.0 drops the program and the hook scripts: a role is a named list of deny and ask rules, as a Claude Code permissions block or a Kubernetes RBAC Role is, and nothing in Roles crosses sessions.
 
 ## Where the role lives
 
@@ -38,13 +30,9 @@ The mod's state holds the role of the session and of each subagent. cmod's `perm
 
 cmod's `prompt` job gives Claude the role's rules at the start of the conversation, and adds them again as a note each time the role changes. A subagent does not read the main conversation's notes, so the mod gives each subagent its role's rules when it starts, and again with its next tool call after a Skill moves it to another role.
 
-## Talking to the program
+## roles/Roles for cmod-claude-code
 
-The program opens no port. It connects to `cmod serve` with cmod's `connect()` and provides `roles/Program`, whose `hooks` and `hook` methods the mod calls through the program job's `provider`. `cmod serve` carries every call over its own socket, so no other process and no web page runs your hook scripts. The program keeps each project's hook scripts and each project's hook failures apart, because one copy serves every project.
-
-## roles/Roles for other apps
-
-The program also provides `roles/Roles`, so cmod-claude-code, Herdr, and the browser draw Roles for any session. The program holds no session's state, so each method asks the mods with `ask`: `Roles`, `Current`, `Enter`, and `Cycle` on `roles/Program`, each matched to one project or one session. The mod in that session answers from its own state, as a language server asks its client with `workspace/configuration`. The mod calls `changed` on `roles/Program` after each role entry, tab change, and read of the role files, and the program tells it on `roles/Roles` as `Change`. The mod listens again at each `cmod/Providers` `Change` for `roles/Program`, because a restarted program is a new provider.
+The mod provides `roles/Roles` with cmod's `provide` from its session code, as totalrecall provides `totalrecall/Recall`. A provider in session code answers only callers in the same session, so cmod-claude-code's pill and Roles view in a session read that session's role and nothing else. The mod tells `Change` on `roles/Roles` when the session's role or tab changes, and when a read of the role files changes what it holds. A read that finds the same roles tells nothing.
 
 ## The key binding
 
@@ -52,7 +40,7 @@ Roles declares the hotkey `cycle`, `shift+tab` by default, in `defineMod`. cmod 
 
 ## Reloading
 
-The mod reads everything again when cmod's `fs.onChange` sees a file change in a roles folder, and when `agents.onChange` or `skills.onChange` sees an Agent or a Skill change. cmod's `fs.find` keeps what it read of each file until the file changes. The program compares the time and size of every hook script, and loads them again when one changed. A hook answer that carries a new version, such as after a script fails, makes the mod read them again too. The mod adds a command for each new role. A role command whose file is gone answers that it no longer applies, because Claude Code has no call that removes a command.
+The mod reads everything again when cmod's `fs.onChange` sees a file change in a roles folder, and when `agents.onChange` or `skills.onChange` sees an Agent or a Skill change. cmod's `fs.find` keeps what it read of each file until the file changes. The mod adds a command for each new role. A role command whose file is gone answers that it no longer applies, because Claude Code has no call that removes a command.
 
 ## rulebook's checks
 

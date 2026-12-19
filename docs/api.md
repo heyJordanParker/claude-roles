@@ -44,15 +44,15 @@ A UI that needs more than Markdown, such as its own view or a widget, belongs in
 
 ## roles/Roles, for an app that draws Roles
 
-An app that draws Roles outside one session's mod, such as cmod-claude-code in Claude Code, Herdr, or the browser, calls the `roles/Roles` interface through cmod's `providers`. The `claude-roles` program provides it for the whole computer, and types it in Roles' `types/index.d.ts`:
+cmod-claude-code draws Roles' pill and Roles view in Claude Code from the `roles/Roles` interface. The Roles mod provides it from its session code, so a caller reaches only the Roles of its own session, and Roles' `types/index.d.ts` types it:
 
 | Method | Answer |
 | --- | --- |
-| `roles(projectRoot)` | each role's `name`, `description`, `color`, `order`, and `facts`, the hook scripts, the problems, the folders, and the role new sessions start in |
-| `current(session)` | `{ role, tab }`: the session's role, or `null`, and the tab `showTab` set, or `null` |
-| `enter(session, role)` | enters the role, as a press in the Roles view does |
-| `cycle(session)` | enters the next role, as a press on the role pill does |
+| `roles()` | each role's `name`, `description`, `color`, `order`, and `facts`, the problems, the folders, and the role new sessions start in |
+| `current()` | `{ role, tab }`: the session's role, or `null`, and the tab `showTab` set, or `null` |
+| `enter(role)` | enters the role, as a press in the Roles view does, and rejects with the reason when it cannot |
+| `cycle()` | enters the next role, as a press on the role pill does |
 
-`Change { session, projectRoot }` is told once a session's Roles starts answering, so an app that called too early calls again then. `Change { session }` is told when a session's role or tab changes, and `Change { projectRoot }` when Roles reads a project's role files again. Each method answers from the mod in a running session, so a session that does not run Roles, or a project no running session is in, rejects with the reason.
+`Change {}` is told when the session's role or tab changes, and when a read of the role files changes the roles.
 
-While cmod-claude-code runs in a session, Roles adds no Role widget and no Roles view there, so turning cmod-claude-code on or off in /plugin swaps between the two. `/role`, `/roles`, and shift+tab stay in Roles.
+While cmod-claude-code runs in a session, Roles adds no Role widget and no Roles view there, so turning cmod-claude-code off in /plugin brings back Roles' own. `/role`, `/roles`, and shift+tab stay in Roles.

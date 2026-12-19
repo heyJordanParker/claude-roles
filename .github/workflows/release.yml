@@ -26,8 +26,6 @@ jobs:
         id: version
         run: |
           version=$(node -p "require('./.claude-plugin/plugin.json').version")
-          own=$(node -p "require('./cli/package.json').version")
-          [ "$own" = "$version" ] || { echo "cli/package.json is $own but .claude-plugin/plugin.json is $version"; exit 1; }
           if git rev-parse -q --verify "refs/tags/v$version" > /dev/null; then echo "release=done" >> "$GITHUB_OUTPUT"; fi
 
       - if: steps.version.outputs.release != 'done'
@@ -42,16 +40,12 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           npm install -g @cmodjs/cli
           bun install --frozen-lockfile
-          bun install --cwd cli --frozen-lockfile
 
-      - name: Check the mod, then type-check and test the program
+      - name: Check the mod, which runs its tests
         if: steps.version.outputs.release != 'done'
-        run: |
-          cmod check .
-          bunx tsc --noEmit -p cli
-          bun test --cwd cli
+        run: cmod check .
 
-      - name: Release Roles and the claude-roles program on GitHub
+      - name: Release Roles on GitHub
         if: steps.version.outputs.release != 'done'
         run: |
           git config user.name "github-actions[bot]"
