@@ -1,18 +1,16 @@
 import { expect, test } from 'bun:test'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { BelowPrompt, Prompt } from '../node_modules/@cmodjs/core/mod.js'
+import { BelowPrompt, Prompt, providers } from '../node_modules/@cmodjs/core/mod.js'
 import { claudeCodeOf } from '../node_modules/@cmodjs/core/testing/claude-code.js'
 import { testMod } from '../node_modules/@cmodjs/core/testing.js'
 import { roles } from '../src/mod.js'
 import type { ListedRule } from '../types/index.js'
-import { rolesOf } from '../cli/src/roles.ts'
-import { roleFiles, realProgram, temporaryFolder, writeFiles } from './program.js'
+import { roleFiles, temporaryFolder } from './fixtures.js'
 
 const rulebook = { name: 'rulebook/Rules', mod: 'rulebook', methods: { rules: () => [] } } as const
 
 type Given = {
-  readonly files?: Readonly<Record<string, string>>
   readonly claudeFiles?: Readonly<Record<string, string>>
   readonly defaultRole?: string
   readonly rulebook?: typeof rulebook & { readonly isStarted?: false }
@@ -21,16 +19,13 @@ type Given = {
   readonly withClaudeCodeUi?: true
 }
 
-async function started({ files = {}, claudeFiles = {}, defaultRole, rulebook: rules = rulebook, agentType, isStarted, withClaudeCodeUi }: Given = {}) {
-  const home = temporaryFolder()
+async function started({ claudeFiles = {}, defaultRole, rulebook: rules = rulebook, agentType, isStarted, withClaudeCodeUi }: Given = {}) {
   const project = temporaryFolder()
-  writeFiles(home, files)
-  const program = realProgram(home)
   const tested = testMod(roles, {
     projectRoot: project,
     options: defaultRole === undefined ? {} : { defaultRole },
     files: Object.fromEntries(Object.entries({ ...roleFiles, ...claudeFiles }).map(([path, text]) => [`/test/home/.claude/${path}`, text])),
-    providers: [rules, program.provider],
+    providers: [rules],
     ...(withClaudeCodeUi === undefined ? {} : { dependencies: { 'cmod-claude-code': {} } as never }),
   })
   tested.fakes.session.usage = listing(Object.keys(claudeFiles))
@@ -38,7 +33,13 @@ async function started({ files = {}, claudeFiles = {}, defaultRole, rulebook: ru
     await tested.raise.beforeSessionStart({ source: 'startup', ...(agentType === undefined ? {} : { agentType }) })
     await tested.settle()
   }
-  return { tested, home, project, hooked: program.hooked, changes: program.changes, rolesApi: rolesOf(tested.providers[1]) }
+  return { tested, project, rolesApi: await rolesApi() }
+}
+
+async function rolesApi() {
+  const [provided] = await providers('roles/Roles')
+  if (provided === undefined) throw new Error('The roles mod provides no roles/Roles in this session.')
+  return provided
 }
 
 function listing(paths: readonly string[]) {
@@ -148,39 +149,6 @@ test('a commit in commit role enters propose and tells Claude', async () => {
   expect(tested.state.session.roles.main).toBe('propose')
 })
 
-test('a hook script answers the prompt it names, and a saved change applies to the next one', async () => {
-  const { tested, home } = await started({ files: { 'cmods/roles/hooks/remind.ts': "export default { on: 'UserPromptSubmit', run: () => ({ context: 'Reply in English.' }) }\n" } })
-
-  expect(await tested.raise.beforePrompt({ text: 'hi' })).toEqual({ note: 'Reply in English.' })
-
-  writeFiles(home, { 'cmods/roles/hooks/remind.ts': "export default { on: 'UserPromptSubmit', run: () => ({ context: 'Reply in French.' }) }\n" })
-  await Bun.sleep(300)
-
-  expect(await tested.raise.beforePrompt({ text: 'hi' })).toEqual({ note: 'Reply in French.' })
-})
-
-test('a session starts without waiting on the hook scripts, and the context of a SessionStart script reaches Claude with the first prompt', async () => {
-  const { tested } = await started({ isStarted: false, files: { 'cmods/roles/hooks/welcome.ts': "export default { on: 'SessionStart', run: (input) => ({ context: `The session began from ${input.source}.` }) }\n" } })
-
-  expect(await tested.raise.beforeSessionStart({ source: 'fork' })).toBeUndefined()
-  expect(await tested.raise.beforePrompt({ text: 'hi' })).toEqual({ note: 'The session began from fork.' })
-  expect(await tested.raise.beforePrompt({ text: 'again' })).toBeUndefined()
-})
-
-test('a hook script asks before a tool call, and its context reaches Claude with the call', async () => {
-  const { tested } = await started({
-    files: { 'cmods/roles/hooks/careful.ts': "export default { on: 'PreToolUse', run: (input) => input.tool_name === 'Bash' ? { ask: 'Shell commands need a look.' } : { context: `Reading ${input.files.read[0]}.` } }\n" },
-  })
-  await tested.add({ type: Prompt, text: 'go' })
-
-  const shell = await tested.fire('tool.check', check('Bash', { command: 'ls' }), { decision: 'allow' })
-  await tested.fire('tool.check', check('Read', { file_path: '/work/a.ts' }), { decision: 'allow' })
-  const read = await claudeCodeOf(tested).fire('tool.call', { tool: 'Read', input: { file_path: '/work/a.ts' }, tool_use_id: 'toolu_Read' } as never, { result: 'export {}' } as never)
-
-  expect(shell).toEqual({ decision: 'ask', reason: 'Shell commands need a look.' })
-  expect(read).toEqual({ result: 'export {}', context: ['<roles_mod>\nReading /work/a.ts.\n</roles_mod>'] })
-})
-
 test('a role hides the Skills and Agent types its deny names, and offers the rest, the role in each reason', async () => {
   const { tested } = await started()
   const inPropose = await claudeCodeOf(tested).fire('agent.offer', { agent: 'explorer' } as never)
@@ -253,25 +221,15 @@ test('only a deny rule names a Skill', async () => {
   expect(listed.result).toContain('/test/home/.claude/cmods/roles/careful.md: ask[0] names a skill. Only a deny rule names a Skill.')
 })
 
-test("a subagent's first prompt gives it the SubagentStart hook scripts' context, with its agent type, and its role", async () => {
-  const { tested } = await started({ files: { 'cmods/roles/hooks/brief.ts': "export default { on: 'SubagentStart', run: (input) => ({ context: `You are ${input.agent_type}.` }) }\n" } })
+test("a subagent's first prompt gives it its role's rules", async () => {
+  const { tested } = await started()
   const task = await tested.startSubagent({ title: 'Map the code', agentType: 'Explore' })
 
   const first = await tested.raise.beforePrompt({ text: 'map it' }, { task })
   const second = await tested.raise.beforePrompt({ text: 'and the tests' }, { task })
 
-  expect(first).toEqual({ note: 'You are Explore.\n\nRole: propose (plan before you build)\n\nYou are proposing.' })
+  expect(first).toEqual({ note: 'Role: propose (plan before you build)\n\nYou are proposing.' })
   expect(second).toBeUndefined()
-})
-
-test('a hook script that fails refuses the call, and the Roles view lists the failure', async () => {
-  const { tested } = await started({ files: { 'cmods/roles/hooks/vault.ts': "export default { on: 'PreToolUse', run() { throw new Error('the vault is locked') } }\n" } })
-
-  const answer = await tested.fire('tool.check', check('Read', { file_path: '/a' }), { decision: 'allow' })
-  await tested.type('/roles')
-
-  expect(answer).toEqual({ decision: 'deny', reason: 'The vault hook failed, so it denies the call: the vault is locked' })
-  expect((await tested.shown.view.lines()).join('\n')).toContain('vault.ts: the vault is locked')
 })
 
 test('the Roles view lists every role with its gates, transitions, and the starting role', async () => {
@@ -373,18 +331,6 @@ test('a session started as an Agent starts in its role, and its subagents run in
   expect(first).toEqual({ note: 'Role: propose (plan before you build)\n\nYou are proposing.' })
 })
 
-test('an event no hook script listens to in the current role never reaches the program', async () => {
-  const { tested, hooked } = await started({ files: { 'cmods/roles/hooks/build-only.ts': "export default { on: 'PreToolUse', role: 'build', run: () => ({ deny: 'Not now.' }) }\n" } })
-
-  const inPropose = await tested.fire('tool.check', check('Read', { file_path: '/a' }), { decision: 'allow' })
-  await tested.type('/build')
-  const inBuild = await tested.fire('tool.check', check('Read', { file_path: '/a' }), { decision: 'allow' })
-
-  expect(inPropose).toEqual({ decision: 'allow' })
-  expect(inBuild).toEqual({ decision: 'deny', reason: 'Not now.' })
-  expect(hooked).toHaveLength(1)
-})
-
 test('Claude lists each problem in the role files', async () => {
   const { tested } = await started({ claudeFiles: { 'cmods/roles/broken.md': '---\nmetadata:\n  roles:\n    gates: []\n---\n' } })
 
@@ -393,33 +339,12 @@ test('Claude lists each problem in the role files', async () => {
   expect(listed.result).toContain('Problems:\n- /test/home/.claude/cmods/roles/broken.md: metadata roles.gates is not a role key. Use order, color, deny, ask, lasts, after.')
 })
 
-test('Claude reads why Roles could not read the hook scripts again, beside the roles it read', async () => {
-  const home = temporaryFolder()
-  const { provider } = realProgram(home)
-  let isStopped = false
-  const tested = testMod(roles, {
-    projectRoot: temporaryFolder(),
-    files: Object.fromEntries(Object.entries(roleFiles).map(([path, text]) => [`/test/home/.claude/${path}`, text])),
-    providers: [rulebook, { ...provider, methods: { ...provider.methods, hooks: (projectRoot: string) => (isStopped ? Promise.reject(new Error('claude-roles stopped')) : provider.methods.hooks(projectRoot)) } }],
-  })
-  await tested.raise.beforeSessionStart({ source: 'startup' })
-  await tested.settle()
-  isStopped = true
-  await tested.callTool('list_roles', {})
-  await tested.settle()
-
-  const listed = (await tested.callTool('list_roles', {})) as { readonly result: string }
-
-  expect(listed.result).toContain('- propose: plan before you build')
-  expect(listed.result).toContain('Problems:\n- Roles could not read the hook scripts: claude-roles stopped')
-})
-
-test('a session whose claude-roles program never answers still reads its roles, starts in its starting role, and refuses what the role refuses', async () => {
+test('a session reads its roles in-session, starts in its starting role, and refuses what the role refuses, with no program to ask', async () => {
   const project = temporaryFolder()
   const tested = testMod(roles, {
     projectRoot: project,
     files: Object.fromEntries(Object.entries(roleFiles).map(([path, text]) => [`/test/home/.claude/${path}`, text])),
-    providers: [rulebook, { ...realProgram(temporaryFolder()).provider, methods: { hooks: () => Promise.reject(new Error('claude-roles stopped')), hook: () => Promise.reject(new Error('claude-roles stopped')) } }],
+    providers: [rulebook],
   })
   await tested.raise.beforeSessionStart({ source: 'startup' })
   await tested.raise.beforePrompt({ text: 'Go on' })
@@ -427,7 +352,7 @@ test('a session whose claude-roles program never answers still reads its roles, 
   const listed = (await tested.callTool('list_roles', {})) as { readonly result: string }
 
   expect(tested.state.session.roles.main).toBe('propose')
-  expect(listed.result).toContain('Problems:\n- Roles could not read the hook scripts: claude-roles stopped')
+  expect(listed.result).not.toContain('Problems:')
   expect(await tested.fire('tool.check', check('Write', { file_path: join(project, 'src/app.ts'), content: 'x' }), { decision: 'allow' })).toEqual({ decision: 'deny', reason: 'The propose role refuses edits to ** except docs/plans/**. Write plans only.' })
 })
 
@@ -439,7 +364,7 @@ test('a session saved in a role whose file is gone shows no role and refuses not
 
   expect(edit).toEqual({ decision: 'allow' })
   expect(await tested.lines(BelowPrompt)).toEqual([])
-  expect((await rolesApi.current('test-session')).role).toBeNull()
+  expect((await rolesApi.current()).role).toBeNull()
 })
 
 test('a session with no role yet, such as one Roles was installed into, starts in the starting role at its next prompt', async () => {
@@ -450,54 +375,53 @@ test('a session with no role yet, such as one Roles was installed into, starts i
   expect(tested.state.session.roles.main).toBe('build')
 })
 
-test('the examples load with no problem, and their hooks answer as the README says', async () => {
+test('the examples load with no problem, and refuse and allow as the README says', async () => {
   const examples = join(import.meta.dir, '..', 'examples')
   const read = (folder: string, prefix: string) => Object.fromEntries(readdirSync(join(examples, folder)).filter((name) => name.endsWith('.md') || name.endsWith('.ts')).map((name) => [`${prefix}${name}`, readFileSync(join(examples, folder, name), 'utf8')]))
-  const { tested } = await started({ files: read('hooks', 'cmods/roles/hooks/'), claudeFiles: { ...read('.', 'cmods/roles/') }, defaultRole: 'developer' })
+  const { tested } = await started({ claudeFiles: { ...read('.', 'cmods/roles/') }, defaultRole: 'reviewer' })
   await tested.add({ type: Prompt, text: 'go' })
 
   const listed = (await tested.callTool('list_roles', {})) as { readonly result: string }
-  const reset = await tested.fire('tool.check', check('Bash', { command: 'git reset --hard HEAD' }), { decision: 'allow' })
+  const push = await tested.fire('tool.check', check('Bash', { command: 'git push' }), { decision: 'allow' })
   const status = await tested.fire('tool.check', check('Bash', { command: 'git status' }), { decision: 'allow' })
 
   expect(listed.result).not.toContain('Problems:')
   const examplesListed = tested.state.project.definitions?.roles.map(({ name }) => name).filter((name) => readdirSync(examples).includes(`${name}.md`))
   expect(examplesListed).toEqual(['architect', 'developer', 'reviewer', 'project-manager', 'orchestrator'])
-  expect(tested.state.project.definitions?.hooks.map(({ name }) => name)).toEqual(['no-revert', 'tests-after-edit'])
-  expect(reset).toEqual({ decision: 'deny', reason: 'Reverting files throws away work that other agents may share. Fix forward instead.' })
+  expect(push).toEqual({ decision: 'deny', reason: 'The reviewer role refuses git push. The reviewer pushes nothing.' })
   expect(status).toEqual({ decision: 'allow' })
 })
 
-test('another app reads the roles and the role of a session through roles/Roles, and enters and cycles its role', async () => {
-  const { tested, project, rolesApi } = await started()
+test('cmod-claude-code reads the roles and the role of this session through roles/Roles, and enters and cycles its role', async () => {
+  const { tested, rolesApi } = await started()
 
-  const view = await rolesApi.roles(project)
+  const view = await rolesApi.roles()
   expect(view.roles.map(({ name, order }) => `${order} ${name}`)).toEqual(['1 propose', '2 build', '3 commit'])
   expect(view.roles[0]?.facts).toEqual(['refuses edits to ** except docs/plans/**', 'refuses git commit', 'refuses the WebSearch tool'])
   expect(view.defaultRole).toBe('propose')
-  expect(await rolesApi.current('test-session')).toEqual({ role: 'propose', tab: null })
+  expect(await rolesApi.current()).toEqual({ role: 'propose', tab: null })
 
-  await rolesApi.enter('test-session', 'commit')
+  await rolesApi.enter('commit')
   expect(await tested.lines(BelowPrompt)).toEqual(['role  commit'])
-  await rolesApi.cycle('test-session')
-  expect((await rolesApi.current('test-session')).role).toBe('propose')
-  await expect(rolesApi.enter('test-session', 'ship')).rejects.toThrow('"ship" is not a role. The roles are propose, build, commit.')
-  await expect(rolesApi.current('another-session')).rejects.toThrow('Session another-session does not run Roles now.')
+  await rolesApi.cycle()
+  expect((await rolesApi.current()).role).toBe('propose')
+  await expect(rolesApi.enter('ship')).rejects.toThrow('"ship" is not a role. The roles are propose, build, commit.')
 })
 
-test('roles/Roles tells a change once a session answers, and for each role entry, each tab, and each read of the role files', async () => {
-  const { tested, project, changes, rolesApi } = await started()
-  expect(changes).toContainEqual({ session: 'test-session', projectRoot: project })
-  changes.length = 0
+test('roles/Roles tells this session a change for each role entry, each tab, and each role file edit, and nothing when the roles read the same', async () => {
+  const { tested, rolesApi } = await started()
+  let changes = 0
+  rolesApi.onChange(() => void (changes += 1))
 
   await tested.type('/role')
   await tested.fire('cmod.call', { to: 'roles', method: 'showTab', input: { title: 'Plan', markdown: '# Plan' } } as never)
   await tested.settle()
+  expect(changes).toBe(2)
+  expect(await rolesApi.current()).toEqual({ role: 'build', tab: { title: 'Plan', markdown: '# Plan' } })
 
-  expect(changes).toEqual([{ session: 'test-session' }, { session: 'test-session' }])
-  expect(await rolesApi.current('test-session')).toEqual({ role: 'build', tab: { title: 'Plan', markdown: '# Plan' } })
   await tested.callTool('list_roles', {})
-  expect(changes.at(-1)).toEqual({ projectRoot: project })
+  await tested.settle()
+  expect(changes).toBe(2)
 })
 
 test('while cmod-claude-code runs, it draws the role pill and the Roles view, and the role commands and hotkey stay', async () => {
@@ -506,20 +430,7 @@ test('while cmod-claude-code runs, it draws the role pill and the Roles view, an
   expect(await tested.lines(BelowPrompt)).toEqual([])
   expect(await tested.type('/roles')).toEqual({})
   await tested.hotkey('cycle')
-  expect((await rolesApi.current('test-session')).role).toBe('build')
-})
-
-test('a session whose claude-roles program starts late reads the roles and enters its starting role before the program starts', async () => {
-  const tested = testMod(roles, {
-    projectRoot: temporaryFolder(),
-    files: Object.fromEntries(Object.entries(roleFiles).map(([path, text]) => [`/test/home/.claude/${path}`, text])),
-    providers: [rulebook, { ...realProgram(temporaryFolder()).provider, isStarted: false }],
-  })
-  await tested.start()
-  await tested.raise.beforePrompt({ text: 'Go on' })
-
-  expect(tested.state.project.definitions?.roles.map(({ name }) => name)).toEqual(['propose', 'build', 'commit'])
-  expect(tested.state.session.roles.main).toBe('propose')
+  expect((await rolesApi.current()).role).toBe('build')
 })
 
 async function savedRoles(claudeFiles: Readonly<Record<string, string>> = {}) {
@@ -529,18 +440,17 @@ async function savedRoles(claudeFiles: Readonly<Record<string, string>> = {}) {
 
 function reloaded(claudeFiles: Readonly<Record<string, string>>, definitions: Awaited<ReturnType<typeof savedRoles>>, main?: string) {
   const project = temporaryFolder()
-  const never = () => new Promise<never>(() => {})
   const tested = testMod(roles, {
     projectRoot: project,
     state: { project: { definitions }, session: { roles: { main, agents: {} } } },
     files: Object.fromEntries(Object.entries({ ...roleFiles, ...claudeFiles }).map(([path, text]) => [`/test/home/.claude/${path}`, text])),
-    providers: [rulebook, { ...realProgram(temporaryFolder()).provider, methods: { hooks: never, hook: never, changed: never } }],
+    providers: [rulebook],
   })
   tested.fakes.session.usage = listing(Object.keys(claudeFiles))
   return { tested, project }
 }
 
-test('after a plugin reload, a session in a role refuses what the role refuses on its first call, and its first prompt note names the role, while its claude-roles program never answers', async () => {
+test('after a plugin reload, a session in a role refuses what the role refuses on its first call, and its first prompt note names the role', async () => {
   const { tested, project } = reloaded({}, await savedRoles(), 'propose')
   await tested.start()
 
@@ -555,7 +465,7 @@ test('after a plugin reload, a session in a role refuses what the role refuses o
   expect(await claudeCodeOf(tested).fire('tool.offer', { tool: 'WebSearch' } as never)).toMatchObject({ isOffered: false })
 })
 
-test("a session started as an Agent starts in the Agent's role, and refuses what it refuses, while its claude-roles program never answers", async () => {
+test("a session started as an Agent starts in the Agent's role, and refuses what it refuses", async () => {
   const builder = { 'agents/builder.md': '---\nmetadata:\n  roles:\n    role: build\n---\n' }
   const { tested } = reloaded(builder, await savedRoles(builder))
 
@@ -565,4 +475,16 @@ test("a session started as an Agent starts in the Agent's role, and refuses what
 
   expect(tested.state.session.roles.main).toBe('build')
   expect(offered).toMatchObject({ isOffered: false })
+})
+
+test('a call both a deny rule and an ask rule of the role match is refused, not asked about', async () => {
+  const both = { 'cmods/roles/locked.md': '---\nmetadata:\n  roles:\n    order: 0\n    ask:\n      - command: git\n    deny:\n      - command: git push\n        reason: Locked.\n---\n' }
+  const { tested } = await started({ claudeFiles: both })
+
+  const push = await tested.fire('tool.check', check('Bash', { command: 'git push' }), { decision: 'allow' })
+  const status = await tested.fire('tool.check', check('Bash', { command: 'git status' }), { decision: 'allow' })
+
+  expect(tested.state.session.roles.main).toBe('locked')
+  expect(push).toEqual({ decision: 'deny', reason: 'The locked role refuses git push. Locked.' })
+  expect(status).toMatchObject({ decision: 'ask' })
 })

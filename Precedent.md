@@ -1,9 +1,8 @@
 # Precedent
 
-Roles copies a VS Code extension with a language server: https://code.visualstudio.com/api/language-extensions/language-server-extension-guide
+A Roles role copies a Claude Code permissions block and a Kubernetes RBAC Role: a named list of rules and nothing else.
 
-- The extension is the Roles mod, in every Claude Code session. It holds the session's state, draws the UI, and answers Claude Code's hooks.
-- The language server is the `claude-roles` program. One copy serves every session on the computer, as one server serves every editor window.
-- The client library is cmod: the `program` job with `singleInstance` starts the one copy, and the program's `roles/Program` provider answers through `cmod serve`, as the language client carries JSON-RPC.
-- Deviation: the program runs the hook scripts only, and holds no session's state <- the role must come back on `--resume` and follow a fork, which cmod's session state does
-- Deviation: `roles/Roles` answers other apps by asking the session's mod, as a language server asks its client with `workspace/configuration` <- Claude Code, Herdr, and the browser draw one session's role, which only that session's mod holds
+- Claude Code's `permissions` in settings.json hold `deny` and `ask` lists, such as `Bash(git push:*)` or `Read(./secrets/**)`. A Roles role is a named block of that shape over command, read, write, fetch, tool, subagent, and skill. Deny wins over ask when both match one call.
+- Kubernetes RBAC: a Role is a named list of rules, and a RoleBinding gives a subject that Role. In Roles, the session's current role is the binding. cycle, lasts, and after only change which role the session holds, and add no rules of their own.
+- Deviation: a role has no allow list <- anything a role neither denies nor asks about falls through to Claude Code's own permission rules
+- The in-session `roles/Roles` provider copies a VS Code window's provider, which serves only that window, as totalrecall's `totalrecall/Recall` does in cmod.

@@ -22,7 +22,6 @@ export type Roles = {
 
 export type RolesView = {
   readonly roles: readonly { readonly name: string; readonly description: string; readonly color?: string; readonly order: number; readonly facts: readonly string[] }[]
-  readonly hooks: readonly { readonly name: string; readonly events: readonly string[]; readonly roles: readonly string[] }[]
   readonly problems: readonly { readonly source: string; readonly message: string }[]
   readonly folders: readonly string[]
   readonly defaultRole: string
@@ -44,12 +43,12 @@ declare module 'claude-code' {
   interface CmodInterfaces {
     'roles/Roles': {
       methods: {
-        roles(projectRoot: string): RolesView
-        current(session: string): RolesSession
-        enter(session: string, role: string): void
-        cycle(session: string): void
+        roles(): RolesView
+        current(): RolesSession
+        enter(role: string): void
+        cycle(): void
       }
-      events: { Change: { readonly session?: string; readonly projectRoot?: string } }
+      events: { Change: Record<never, never> }
     }
     'rulebook/Rules': {
       methods: { rules(folder: string): readonly ListedRule[] }

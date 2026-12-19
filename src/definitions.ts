@@ -1,11 +1,11 @@
 import type { AgentInfo, FileMatch, SkillInfo } from '../node_modules/@cmodjs/core/mod.js'
 import { basename } from '../node_modules/@cmodjs/core/path.js'
-import { roleColors, roleName, type Definitions, type Gate, type HookScripts, type RoleColor, type RoleSpec, type Patterns, type Problem, type Target, type Transition } from './protocol.js'
+import { roleColors, roleName, type Definitions, type Gate, type RoleColor, type RoleSpec, type Patterns, type Problem, type Target, type Transition } from './protocol.js'
 
 const targetKeys = ['command', 'read', 'write', 'fetch', 'subagent', 'tool', 'skill'] as const
 const roleKeys = new Set(['order', 'color', 'deny', 'ask', 'lasts', 'after'])
 
-export function definitionsOf(scripts: HookScripts, files: readonly FileMatch[], agents: readonly AgentInfo[], skills: readonly SkillInfo[]): Definitions {
+export function definitionsOf(folders: readonly string[], files: readonly FileMatch[], agents: readonly AgentInfo[], skills: readonly SkillInfo[]): Definitions {
   const problems: Problem[] = []
   const found = new Map<string, RoleSpec>()
   for (const file of files) {
@@ -22,9 +22,6 @@ export function definitionsOf(scripts: HookScripts, files: readonly FileMatch[],
   for (const role of roles) {
     for (const transition of role.after) if (!found.has(transition.enter)) problems.push({ source: role.source, message: `after enters "${transition.enter}", which no role file defines.` })
   }
-  for (const hook of scripts.hooks) {
-    for (const name of hook.roles) if (!found.has(name)) problems.push({ source: hook.source, message: `role names "${name}", which no role file defines.` })
-  }
 
   const rolesOf = (listed: readonly (AgentInfo | SkillInfo)[]) =>
     Object.fromEntries(
@@ -39,13 +36,9 @@ export function definitionsOf(scripts: HookScripts, files: readonly FileMatch[],
       }),
     )
 
-  return {
-    ...scripts,
-    roles,
-    agentRoles: rolesOf(agents),
-    skillRoles: rolesOf(skills),
-    problems: [...problems, ...scripts.problems],
-  }
+  const agentRoles = rolesOf(agents)
+  const skillRoles = rolesOf(skills)
+  return { roles, agentRoles, skillRoles, problems, folders: [...folders] }
 }
 
 export function readRoleFile(file: FileMatch): RoleSpec {

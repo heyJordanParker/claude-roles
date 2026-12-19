@@ -1,5 +1,13 @@
 # Changelog
 
+## [4.0.0]
+
+- Breaking: a role is its rules. Roles drops hook scripts and the claude-roles program. Scripts in `~/.claude/cmods/roles/hooks/` and a project's `.claude/cmods/roles/hooks/` no longer run; write each as a `deny` or `ask` rule in a role file instead.
+- Nothing crosses sessions any more. Each session reads its role files and applies its own role, so a plugin reload no longer makes every session ask every other one.
+- `roles/Roles` is provided inside each session, for cmod-claude-code's role pill and Roles view: `roles()`, `current()`, `enter(role)`, `cycle()`, and a `Change` when the session's role, tab, or role files change.
+- Roles keeps its own role pill and Roles view for when cmod-claude-code is turned off.
+- A call that both a `deny` and an `ask` rule of the role match is refused.
+
 ## [3.0.8]
 
 - Reading the roles of a project, or the role of a session, through roles/Roles asks one session instead of every session, so cmod serve no longer floods with Roles asks. Entering and cycling a role still reach every session.

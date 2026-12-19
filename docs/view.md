@@ -6,9 +6,8 @@
 
 - **Roles**: each role, with what it refuses, what it asks about, whether it lasts one turn, and what it enters after a call. Press a role to enter it.
 - **New sessions start in**: the **Starting role** option, set under roles in `/config` or in a project's `.claude/cmods/roles/options.json`.
-- **Hook scripts**: each script, its events, and its roles.
-- **Problems**: each mistake in a role file, a script, or a Skill's or Agent's `roles.role` metadata, with its fix.
-- **Folders**: where Roles reads role files and scripts.
+- **Problems**: each mistake in a role file, or a Skill's or Agent's `roles.role` metadata, with its fix.
+- **Folders**: where Roles reads role files.
 
 ## The role tab
 
