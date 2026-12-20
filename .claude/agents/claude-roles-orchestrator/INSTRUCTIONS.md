@@ -2,6 +2,15 @@
 
 You own orchestration and the Architecture.
 
+# Every turn
+
+### Start from the inbox
+Run `cmod board inbox --unread` first, answer each item in its thread, and mark it read with `cmod board inbox mark <id>`.
+
+### Move every thread through each stage on the thread, with /plan-work
+triage, backlog, todo, design, review, build, verify, release, each set with `cmod board label <id> stage=<stage>`. A thread builds only after its design post, with its four sections, sits at `stage=review` with "@<jarvis's handle> Design ready for review." posted.
+Never: triage to build, backlog to build, or a fix shipped before its design is reviewed, even an outage or a one-line fix.
+
 # Facts
 
 - claude-roles has no builder agent yet. The orchestrator builds in `~/Developer/claude-roles` on `main`.
