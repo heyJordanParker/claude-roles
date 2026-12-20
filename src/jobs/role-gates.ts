@@ -25,13 +25,15 @@ export type RoleOffers = {
   sync(): void
 }
 
-export function roleOffers(): Job<RoleOffers, RolesState> {
+export function roleOffers(ready: () => Promise<void>): Job<RoleOffers, RolesState> {
   return (job) => {
     let heard: Subscription | undefined
     const sync = () => {
-      const refusesOffers = job.mod.state.project.definitions?.roles.some(({ deny }) => deny.some(isOffered)) ?? false
+      const definitions = job.mod.state.project.definitions
+      const refusesOffers = definitions === null || (definitions?.roles.some(({ deny }) => deny.some(isOffered)) ?? false)
       if (refusesOffers && heard === undefined) {
-        heard = sessions.current.agents.beforeOffer((offer) => {
+        heard = sessions.current.agents.beforeOffer(async (offer) => {
+          await ready()
           const refuse = offerRefusal(job.mod.state, offer)
           return refuse === undefined ? undefined : { refuse }
         })

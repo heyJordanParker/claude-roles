@@ -188,6 +188,20 @@ test('a role hides the tools its deny names, and a switch that changes them upda
   expect(invalidations()).toBe(afterBuild)
 })
 
+test("a tool its role denies is refused from the first call, even one that comes before Roles has read the roles", async () => {
+  const tested = testMod(roles, {
+    projectRoot: temporaryFolder(),
+    files: Object.fromEntries(Object.entries(roleFiles).map(([path, text]) => [`/test/home/.claude/${path}`, text])),
+    providers: [rulebook],
+  })
+  tested.fakes.session.usage = listing([])
+  tested.fakes.tool.call = (() => ({ result: 'searched' })) as never
+
+  const first = await claudeCodeOf(tested).fire('tool.call', { tool: 'WebSearch', input: { query: 'roles' }, tool_use_id: 'toolu_first' } as never)
+
+  expect(first).toEqual({ deny: 'The propose role refuses the WebSearch tool. Proposals cite the code.' })
+})
+
 test('a session whose roles refuse no tool, Skill, or Agent type is never asked about an offer', async () => {
   const noOfferGates = { 'cmods/roles/propose.md': '---\nmetadata:\n  roles:\n    deny:\n      - command: git push\n---\n', 'cmods/roles/build.md': '---\n---\n' }
   const { tested } = await started({ claudeFiles: noOfferGates })

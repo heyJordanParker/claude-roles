@@ -1,7 +1,7 @@
 {
   "name": "roles",
   "displayName": "Roles",
-  "version": "5.0.0",
+  "version": "5.0.1",
   "description": "Define your own roles in Markdown files: what each role refuses and asks about, and when a session or subagent enters it.",
   "author": {
     "name": "Jordan Parker"

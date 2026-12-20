@@ -54,7 +54,10 @@ export const roles = defineMod({
     const defaultRole = () => mod.options.defaultRole
     const roleFiles = reader(mod)
     mod.use(permissions(roleRules))
-    const offers = mod.use(roleOffers())
+    const offers = mod.use(roleOffers(async () => {
+      await definitionsRead()
+      startRole(sessions.current.agentType)
+    }))
     mod.use(roleTransitions())
     mod.use(ruleRoles())
     mod.use(prompt({ name: 'Role', prompt: (_input, current) => {

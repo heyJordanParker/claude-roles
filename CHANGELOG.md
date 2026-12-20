@@ -1,5 +1,9 @@
 # Changelog
 
+## [5.0.1]
+
+- A role that refuses a tool, Skill, or Agent type refuses it from a fresh session's first call. Before, a call that came before Roles had read the role files ran, and refusals held only from a few seconds later.
+
 ## [5.0.0]
 
 - Breaking: Roles draws nothing and knows nothing of Claude Code. Its role pill, Roles view, Settings tab, `/role`, `/roles`, one `/<role>` per role, and the shift+tab hotkey leave Roles; cmod-claude-code 0.1.17 draws all of them from `roles/Roles`. Without cmod-claude-code, roles still refuse and ask by their rules, and Claude still lists them with `list_roles`.
