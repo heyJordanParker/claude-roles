@@ -10,8 +10,8 @@
       "description": "Define your own roles in Markdown files: what each role refuses and asks about, and when a session or subagent enters it.",
       "source": {
         "source": "archive",
-        "url": "https://github.com/heyJordanParker/claude-roles/releases/download/v5.0.0/roles-5.0.0.zip",
-        "sha256": "4b579c4c63dff57b7783ae53e67ebb6ad2676b550324e086242791a362ce045d"
+        "url": "https://github.com/heyJordanParker/claude-roles/releases/download/v5.0.1/roles-5.0.1.zip",
+        "sha256": "c9fdf0d3a19c6c446f9002a70d772f21d0ac02deea42dab5c3221f6c011259e4"
       }
     },
     {
