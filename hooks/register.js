@@ -8478,7 +8478,7 @@ function defineMod(definition) {
   return definition;
 }
 
-// ../../../../../private/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/cmod-publish-roles-HCITbE/release/src/role-state.ts
+// ../../../../../private/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/cmod-publish-roles-Z4Tbog/release/src/role-state.ts
 function nextRole(definitions, current) {
   const names = definitions?.roles.map(({ name }) => name) ?? [];
   const index = current === undefined ? -1 : names.indexOf(current);
@@ -8533,7 +8533,7 @@ function rulesToTell(state, agentId, always) {
   return role;
 }
 
-// ../../../../../private/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/cmod-publish-roles-HCITbE/release/src/jobs/role-gates.ts
+// ../../../../../private/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/cmod-publish-roles-Z4Tbog/release/src/jobs/role-gates.ts
 var targetKeys2 = ["command", "read", "write", "fetch", "subagent", "tool", "skill"];
 var offerKeys = { tool: "tool", skill: "skill", agentType: "subagent" };
 function roleRules(state) {
@@ -8544,13 +8544,15 @@ function roleRules(state) {
   }));
   return { deny: rulesOf(({ deny }) => deny.filter((gate) => !isOffered(gate)), "refuses"), ask: rulesOf(({ ask }) => ask, "asks before") };
 }
-function roleOffers() {
+function roleOffers(ready) {
   return (job) => {
     let heard;
     const sync = () => {
-      const refusesOffers = job.mod.state.project.definitions?.roles.some(({ deny }) => deny.some(isOffered)) ?? false;
+      const definitions = job.mod.state.project.definitions;
+      const refusesOffers = definitions === null || (definitions?.roles.some(({ deny }) => deny.some(isOffered)) ?? false);
       if (refusesOffers && heard === undefined) {
-        heard = sessions.current.agents.beforeOffer((offer) => {
+        heard = sessions.current.agents.beforeOffer(async (offer) => {
+          await ready();
           const refuse = offerRefusal(job.mod.state, offer);
           return refuse === undefined ? undefined : { refuse };
         });
@@ -8635,7 +8637,7 @@ function listOf(patterns) {
   return typeof patterns === "string" ? [patterns] : patterns;
 }
 
-// ../../../../../private/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/cmod-publish-roles-HCITbE/release/src/jobs/rule-roles.ts
+// ../../../../../private/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/cmod-publish-roles-Z4Tbog/release/src/jobs/rule-roles.ts
 function offRules(state, check) {
   const role = roleNameOf(state, check.task);
   const off = check.rules.filter(({ metadata }) => typeof metadata["role"] === "string" && metadata["role"] !== role).map(({ id }) => [id, "off"]);
@@ -8661,7 +8663,7 @@ function ruleRoles() {
   };
 }
 
-// ../../../../../private/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/cmod-publish-roles-HCITbE/release/src/protocol.ts
+// ../../../../../private/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/cmod-publish-roles-Z4Tbog/release/src/protocol.ts
 var roleColors = ["red", "blue", "green", "yellow", "purple", "orange", "pink", "cyan"];
 var roleName = /^[A-Za-z0-9_-]{1,64}$/;
 function rulesOf(role) {
@@ -8673,7 +8675,7 @@ function rulesOf(role) {
 // node_modules/@cmodjs/core/path.js
 import { basename as basename5, dirname as dirname3, extname, isAbsolute, join, normalize, relative, resolve as resolve8 } from "./cmod-vendor.js";
 
-// ../../../../../private/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/cmod-publish-roles-HCITbE/release/src/definitions.ts
+// ../../../../../private/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/cmod-publish-roles-Z4Tbog/release/src/definitions.ts
 var targetKeys3 = ["command", "read", "write", "fetch", "subagent", "tool", "skill"];
 var roleKeys = new Set(["order", "color", "deny", "ask", "lasts", "after"]);
 function definitionsOf(folders, files, agents, skills) {
@@ -8792,7 +8794,7 @@ function transitionOf(rule, where) {
   return { ...target, enter };
 }
 
-// ../../../../../private/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/cmod-publish-roles-HCITbE/release/src/reader.ts
+// ../../../../../private/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/cmod-publish-roles-Z4Tbog/release/src/reader.ts
 function reader(mod) {
   const folders = () => ["~/.claude/cmods/roles", `${sessions.current.project}/.claude/cmods/roles`];
   return {
@@ -8817,7 +8819,7 @@ function reader(mod) {
   };
 }
 
-// ../../../../../private/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/cmod-publish-roles-HCITbE/release/src/state.ts
+// ../../../../../private/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/cmod-publish-roles-Z4Tbog/release/src/state.ts
 var initialState = {
   memory: {
     roleTab: null,
@@ -8835,7 +8837,7 @@ var initialState = {
   }
 };
 
-// ../../../../../private/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/cmod-publish-roles-HCITbE/release/src/mod.tsx
+// ../../../../../private/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/cmod-publish-roles-Z4Tbog/release/src/mod.tsx
 var causeText = (cause) => cause.kind === "start" || cause.kind === "turn-end" ? cause.kind : `${cause.kind} ${cause.name}`;
 function listOfRoles(state) {
   const defined = state.project.definitions?.roles ?? [];
@@ -8878,7 +8880,10 @@ var roles = defineMod({
     const defaultRole = () => mod.options.defaultRole;
     const roleFiles = reader(mod);
     mod.use(permissions(roleRules));
-    const offers = mod.use(roleOffers());
+    const offers = mod.use(roleOffers(async () => {
+      await definitionsRead();
+      startRole(sessions.current.agentType);
+    }));
     mod.use(roleTransitions());
     mod.use(ruleRoles());
     mod.use(prompt({ name: "Role", prompt: (_input, current) => {
@@ -9052,7 +9057,7 @@ var roles = defineMod({
   }
 });
 
-// ../../../../../private/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/cmod-publish-roles-HCITbE/release/hooks/register.ts
+// ../../../../../private/var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/cmod-publish-roles-Z4Tbog/release/hooks/register.ts
 function register(addHook, options) {
   registerMod(addHook, roles, options);
   registerPermissionCheck(addHook);
