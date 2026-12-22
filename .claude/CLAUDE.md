@@ -9,7 +9,7 @@
 - cmod lists no `rulebook/Rules` provider during `setup` when rulebook starts after Roles, so `src/jobs/rule-roles.ts` lists rulebook's providers again at each `cmod/Providers` `Change`.
 - `cmod check .` runs the type check, lint, and `bun test`, and writes `.claude-plugin/types/`, which the type check needs.
 - `cmod link` loads this checkout, in place of the installed Roles, in every session that works in this folder. To try a build in one session, start it with `cmod sessions start --plugin-dir <checkout>`.
-- `main` is the development branch and `release` the production branch. Run `cmod check .` once, before the push, then `git pull --rebase` and `git push` to `main`. Only `cmod publish`, in the Release workflow on a version bump, moves `release`.
+- `main` is the development branch and `release` the production branch. Run `cmod check .` before the push, then `git pull --rebase` and `git push` to `main`. Only `cmod publish`, in the Release workflow on a version bump, moves `release`.
 - `examples/` must load with no problem: the test `the examples load with no problem` in `tests/mod.test.ts` loads every file in it.
 
 @../Precedent.md
