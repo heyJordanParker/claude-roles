@@ -95,7 +95,8 @@ Undo: `gh repo unarchive`, then add the marketplace and install `roles@roles` 5.
 ## Verification
 
 - cmod: a session in a role refuses its denied command on the first call. Passed on 32.0.0 in #th_ic2bdz3sngqt-2y8jpj, and runs again after step 3.
-- cmod: a session with two roles obeys both at once. Passed on 33.5.0 in session dee72b58.
+- cmod: a session with two roles obeys both at once. Passed on 33.5.0 in session dee72b58, and runs again after step 3.
+- cmod: a session whose role's instructions give a reason is refused its denied call, and answers with that reason and the alternative. Passed on 33.5.0 in session 4aefce0d, and runs again after step 3.
 - cmod-claude-code: with Roles uninstalled, that session's pill names the cmod role, and shift+tab changes Claude Code's mode.
 - dotfiles: `claude plugin list` on each computer shows `cmod@cmod` enabled and no `@roles` plugin.
 
