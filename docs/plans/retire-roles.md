@@ -85,8 +85,8 @@ A Homebrew formula deprecated for its replacement: the old package names the new
 The order keeps cmod installed at each step:
 
 1. cmod-claude-code releases `session-roles.md`: the pill and `/roles` read cmod, and shift+tab is Claude Code's again.
-2. Each computer has `cmod@cmod` enabled at 32.0.0 or later. The Mac Studio and the devbox hold 32.1.0 from it, and Jordans-M2-MBP 32.0.0.
-3. dotfiles deletes `roles@roles`, `cmod@roles`, and the `roles` marketplace from `settings.json`, and uninstalls both plugins on each computer: Jordans-M2-MBP, the Mac Studio, and the devbox. Roles 3.0.4 on the devbox still has a program, which `cmod remove roles` tears down.
+2. Each computer has `cmod@cmod` enabled at 32.0.0 or later. All three hold 32.1.0 today.
+3. dotfiles deletes `roles@roles`, `cmod@roles`, and the `roles` marketplace from `settings.json`, and runs `cmod remove roles`, then `claude plugin uninstall cmod@roles`, on each computer: Jordans-M2-MBP, the Mac Studio, and the devbox. Roles 3.0.4 on the devbox still has a program, which `cmod remove` tears down.
 4. `README.md` opens with a line that says cmod holds roles now, and where role files go.
 5. `gh repo archive heyJordanParker/claude-roles` makes the repository read-only.
 
