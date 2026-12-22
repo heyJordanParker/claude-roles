@@ -35,6 +35,7 @@ claude-roles has no `Capabilities.md`. These are its Capabilities, from `README.
 - A person can define a role as a file, for every project or one.
 - A role can refuse a tool call, or ask the person first.
 - An agent can start in the role its file names.
+- A role can say why it refuses a call, now in its instructions, not in the refusal.
 ```
 
 ```diff
@@ -43,12 +44,11 @@ claude-roles has no `Capabilities.md`. These are its Capabilities, from `README.
 - A Skill can enter a role when it loads.
 - A role can last one turn.
 - A role can hand over to another after a matching call.
-- A role can add its own reason to a refusal.
 ```
 
-The first four end for one reason. In the architecture Jordan approved, an agent's file fixes its session's roles for the whole session, so there is no switch for a person, a Skill, a turn, or a call to make. Its `agents-and-roles.md` lists this plugin under Deleted, "with shift+tab switching, /role and its MCP tool" (#th_gcm5xoxptrre-2mpepj).
+These four end for one reason: roles are fixed for the agent, as Jordan answered in #th_ic2bdz3sngqt-31e8pj. In the architecture Jordan approved, an agent's file fixes its session's roles for the whole session, so there is no switch for a person, a Skill, a turn, or a call to make. Its `agents-and-roles.md` lists this plugin under Deleted, "with shift+tab switching, /role and its MCP tool" (#th_gcm5xoxptrre-2mpepj).
 
-The refusal reason ends because Claude Code now makes the refusal from its own permission rules, which hold no reason. The role's instructions tell the agent why instead.
+The refusal reason moves. Claude Code makes the refusal from its own permission rules, which hold no reason, so the role's instructions say why. Session 4aefce0d was refused `uname` and answered with the reason and the alternative its role's instructions give.
 
 A rulebook rule that runs only for one role is rulebook's own work, #th_raormkozaras.
 
@@ -95,6 +95,7 @@ Undo: `gh repo unarchive`, then add the marketplace and install `roles@roles` 5.
 ## Verification
 
 - cmod: a session in a role refuses its denied command on the first call. Passed on 32.0.0 in #th_ic2bdz3sngqt-2y8jpj, and runs again after step 3.
+- cmod: a session with two roles obeys both at once. Passed on 33.5.0 in session dee72b58.
 - cmod-claude-code: with Roles uninstalled, that session's pill names the cmod role, and shift+tab changes Claude Code's mode.
 - dotfiles: `claude plugin list` on each computer shows `cmod@cmod` enabled and no `@roles` plugin.
 
