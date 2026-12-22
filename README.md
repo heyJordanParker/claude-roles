@@ -1,5 +1,8 @@
 # Roles
 
+> [!IMPORTANT]
+> [cmod](https://github.com/heyJordanParker/cmod) holds roles now, and this plugin gets no more releases. Write a role in `~/.agents/roles/<role>.md`, or in `.agents/roles/<role>.md` for one project, and list it under `roles` in an agent's `.agents/agents/<agent>/AGENT.md`. An agent can hold several roles at once, and they stay fixed for its whole session. The rest of this page describes Roles 5.0.1.
+
 [![CI](https://github.com/heyJordanParker/claude-roles/actions/workflows/ci.yml/badge.svg)](https://github.com/heyJordanParker/claude-roles/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
