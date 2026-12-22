@@ -14,7 +14,7 @@ Source: #th_ic2bdz3sngqt, from cmod's #th_b63knez6ij4m-ikf. Jordan approved the 
 - cmod: no change. It owns Role.
   - Capabilities: a role denies or asks about tool calls, and an agent lists its roles.
   - Depends on: no new Module.
-- cmod-claude-code: its owner writes the diff in the ask this Plan files. `src/roles/roles.tsx` reads `roles/Roles`, which no plugin provides after this.
+- cmod-claude-code: its owner writes the diff, asked for in #th_4r77xmlx2dzt. Its role pill reads `roles/Roles`, which no plugin provides after this.
   - Capabilities: the role pill, the Roles view, and the `nextRole` hotkey.
   - Depends on: cmod, and no longer on `roles/Roles`.
 - dotfiles: its owner removes Roles from `packages/claude/settings.json`.
